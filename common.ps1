@@ -210,3 +210,7 @@ function Test-SelectedFile($relative, $excludeDownloads) {
     }
     return $true
 }
+
+function Initialize-StreamCheck {
+    if (!('ProfileStreamCheck' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
+}

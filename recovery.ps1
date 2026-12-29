@@ -21,7 +21,7 @@ function Get-UpdatePaths($batch, $item, $i) {
 function Undo-Update {
     $marker = Resolve-Entry $backup 'Adding.lock'
     $plan = [IO.File]::ReadAllText($marker) | ConvertFrom-Json
-    if ($plan.Batch -cnotmatch '^Previous-[0-9a-f]{32}$' -or $plan.Actions.Count -lt 3) {
+    if ($plan.Batch -cnotmatch '^Previous-[0-9a-f]{32}$' -or $plan.Actions.Count -lt 2) {
         throw 'Unrecognized update marker. Preserve this folder for manual recovery.'
     }
     $batch = Resolve-Entry $backup $plan.Batch
@@ -78,10 +78,17 @@ function Publish-TopUp($eligible) {
             $relative = $miss.Path
             $source = Resolve-Entry $original $relative
             $destination = Resolve-Entry $payload $relative
-            $staged = [IO.Path]::Combine($batch,"new-$($actions.Count)")
-            Copy-Verified $source $staged $miss.Candidate $null
-            $oldHash = if ($list.ContainsKey($relative)) { $list[$relative].SHA256 } else { '' }
-            $actions.Add(@{ Name=$relative; Metadata=$false; OldHash=$oldHash; NewHash=$miss.Candidate.SHA256 })
+            if ($miss.Candidate.Directory) {
+                if (![IO.Directory]::Exists($source) -or $null -ne (Get-Attributes $destination)) {
+                    throw "Folder changed during top-up at $relative"
+                }
+                [void]$foldersToCreate.Add($relative)
+            } else {
+                $staged = [IO.Path]::Combine($batch,"new-$($actions.Count)")
+                Copy-Verified $source $staged $miss.Candidate $null
+                $oldHash = if ($list.ContainsKey($relative)) { $list[$relative].SHA256 } else { '' }
+                $actions.Add(@{ Name=$relative; Metadata=$false; OldHash=$oldHash; NewHash=$miss.Candidate.SHA256 })
+            }
             $list[$relative] = $miss.Candidate
             $parent = [IO.Path]::GetDirectoryName($destination)
             while (![IO.Directory]::Exists($parent)) {

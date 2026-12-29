@@ -17,6 +17,39 @@ BeforeAll {
     }
 }
 Describe 'Profile copy' {
+    It 'protects a newly created empty folder from a false wipe verdict (seed 5005)' {
+        $snapshot = Snapshot
+        [void][IO.Directory]::CreateDirectory("$src/Documents/late empty")
+        $r = Run-Script restore @('-Check','-BackupPath',$snapshot,'-ProfilePath',$src)
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'late empty'
+    }
+    It 'rejects literal colliding names on a case-sensitive volume' -Skip:$IsWindows {
+        foreach ($name in 'pair','PAIR','pair.','pair ') { [IO.File]::WriteAllText("$src/Documents/$name",$name) }
+        $r = Backup
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'Duplicate path'
+        $r.Text | Should -Match 'Unsafe Windows name'
+        [IO.Directory]::GetFiles($out,'manifest.json.sha256','AllDirectories').Count | Should -Be 0
+    }
+    It 'does not publish a complete batch if a worker cannot open one file' {
+        foreach ($n in 1..80) { [IO.File]::WriteAllText("$src/Documents/$n.txt","sample-$n") }
+        $lock = [IO.File]::Open("$src/Documents/45.txt",'Open','ReadWrite','None')
+        try { $r = Backup } finally { $lock.Dispose() }
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'Failed - Documents/45.txt'
+        [IO.Directory]::GetFiles($out,'manifest.json.sha256','AllDirectories').Count | Should -Be 0
+    }
+    It 'restores just the selected literal filename from a ZIP and checks the result' {
+        [IO.File]::WriteAllText("$src/Documents/other",'different')
+        (Backup @('-Compress')).Code | Should -Be 0
+        $zip = [IO.Directory]::GetFiles($out,'*.zip')[0]
+        $r = Run-Script start-restore @('-SearchRoot',$out) @('2',$target,'[x]','1')
+        $r.Code | Should -Be 0 -Because $r.Text
+        $r.Text.Trim() | Should -Match '(?m)^EVERYTHING SELECTED CAME BACK.*\z'
+        [IO.File]::ReadAllText("$target/$file") | Should -Be first
+        [IO.File]::Exists("$target/Documents/other") | Should -BeFalse
+    }
     It 'keeps inventory-only success separate from wipe clearance and rejects a wrong profile' {
         $snapshot = Snapshot
         $options = @('-BackupPath',$snapshot,'-Check')

@@ -1,55 +1,16 @@
-# Get-Item -Stream can fail at MAX_PATH. Ask NTFS directly using an extended
-# local path and distinguish end-of-stream enumeration from an I/O failure.
-function Initialize-StreamCheck {
-    if ('ProfileStreamCheck' -as [type]) { return }
-    Add-Type -TypeDefinition @'
-using System;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-
-public static class ProfileStreamCheck {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct StreamData {
-        public long Size;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 296)]
-        public string Name;
-    }
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern IntPtr FindFirstStreamW(string file, int level, out StreamData data, int flags);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool FindNextStreamW(IntPtr handle, out StreamData data);
-    [DllImport("kernel32.dll")]
-    static extern bool FindClose(IntPtr handle);
-
-    public static bool HasNamedStreams(string path) {
-        StreamData data;
-        var handle = FindFirstStreamW(@"\\?\" + path, 0, out data, 0);
-        if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
-        try {
-            do {
-                if (data.Name != "::$DATA") return true;
-            } while (FindNextStreamW(handle, out data));
-            int error = Marshal.GetLastWin32Error();
-            if (error != 38) throw new Win32Exception(error); // ERROR_HANDLE_EOF
-            return false;
-        } finally { FindClose(handle); }
-    }
-}
-'@
-}
-
 # Inspect every profile entry independently of the original backup selection.
 # A blocked subtree counts as one unknown location, never as zero missing files.
-$comparison = @{ Seen=0; Unknown=0; Complete=$false }
+$comparison = @{ Empty=0; Seen=0; Unknown=0; Complete=$false }
 $misses = [Collections.Generic.List[object]]::new()
 $warnings = [Collections.Generic.List[string]]::new()
 $reasons = 'Skipped on purpose','Sensitive','Cloud-only','Unreadable','Newer since the backup','Missing or changed'
 
-function Add-Miss($reason, $note, $candidate=$null) {
-    if ($null -eq $size) { $comparison.Unknown++ }
+function Add-Miss($reason, $note, $candidate=$null, [switch]$Empty) {
+    if ($Empty) { $comparison.Empty++ }
+    elseif ($null -eq $size) { $comparison.Unknown++ }
     $misses.Add([pscustomobject]@{
         Path=$relative; Reason=$reason; Note=$note; Size=$size; Modified=$modified
-        Candidate=$candidate
+        Candidate=$candidate; Empty=[bool]$Empty
     })
 }
 
@@ -73,14 +34,30 @@ function Inspect-ProfileItem($relative, $path) {
         Assert-Local $attr $relative
         Assert-Name ([IO.Path]::GetFileName($path))
         if (!$names.Add($relative)) { throw 'Ambiguous Windows name' }
+        if ($IsWindows -and [ProfileStreamCheck]::HasNamedStreams($path)) {
+            throw 'Additional NTFS data streams are not backed up'
+        }
         if ($directory) {
-            foreach ($child in [IO.Directory]::GetFileSystemEntries($path)) {
+            $children = [IO.Directory]::GetFileSystemEntries($path)
+            if (!$children.Count -and !$index.ContainsKey($relative)) {
+                $modified = [IO.Directory]::GetLastWriteTimeUtc($path)
+                $record = [ordered]@{ Path=$relative; Directory=$true; Size=0; SHA256='' }
+                if (!(Get-Group $relative)) { $record.Supplemental = $true }
+                $reason = 'Missing or changed'
+                if (!(Test-SelectedFile $relative $excludedDownloads)) {
+                    $reason = 'Skipped on purpose'
+                    if (!$IncludeSkipped) { $record = $null }
+                }
+                if (Test-Sensitive $relative) {
+                    $reason = 'Sensitive'
+                    if (!$IncludeSensitive) { $record = $null }
+                }
+                Add-Miss $reason 'Empty folder missing' $record -Empty
+            }
+            foreach ($child in $children) {
                 Inspect-ProfileItem "$relative/$([IO.Path]::GetFileName($child))" $child
             }
             return
-        }
-        if ($IsWindows -and [ProfileStreamCheck]::HasNamedStreams($path)) {
-            throw 'Additional NTFS data streams are not backed up'
         }
         $prior = $index[$relative]
         # No need to read the contents of excluded files just to report their absence.
@@ -117,7 +94,7 @@ function Inspect-ProfileItem($relative, $path) {
 
 function Compare-Profile {
     $comparison.Complete = $false
-    $comparison.Seen = $comparison.Unknown = 0
+    $comparison.Seen = $comparison.Unknown = $comparison.Empty = 0
     $misses.Clear()
     $index = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in $entries) {
@@ -216,7 +193,7 @@ function Watch-ProfileCheck {
 }
 
 function Format-Miss($miss) {
-    $length = if ($null -eq $miss.Size) { 'unknown size' } else { "$($miss.Size) bytes" }
+    $length = if ($miss.Empty) { 'empty folder' } elseif ($null -eq $miss.Size) { 'unknown size' } else { "$($miss.Size) bytes" }
     $date = if ($miss.Modified) { $miss.Modified.ToString('u') } else { 'unknown date' }
     "  $($miss.Path) | $length | $date | $($miss.Note)"
 }
@@ -224,7 +201,7 @@ function Format-Miss($miss) {
 function Get-ComparisonLines {
     $warnings
     if (!$comparison.Complete) { 'The original profile was not fully compared.'; return }
-    "Profile files found: $($comparison.Seen). Missing or different files: $($misses.Count - $comparison.Unknown). Unchecked locations: $($comparison.Unknown)."
+    "Profile files found: $($comparison.Seen). Missing or different files: $($misses.Count - $comparison.Unknown - $comparison.Empty). Missing empty folders: $($comparison.Empty). Unchecked locations: $($comparison.Unknown)."
     if (!$misses.Count) { return }
     $ranked = @($misses | Where-Object { $null -ne $_.Size })
     'Ten biggest misses (known sizes)'

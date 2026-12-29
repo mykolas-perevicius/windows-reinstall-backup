@@ -54,6 +54,7 @@ function Test-GeneratedProfile([int]$seed) {
             [IO.Directory]::GetFileSystemEntries($dest).Count) {
             throw "Lossy success for kind $kind. Backup=$saveCode compare=$checkCode restore=$restoreCode"
         }
+        if ($kind -eq 1 -and "$log" -notmatch 'Additional NTFS data streams') { throw 'Expected explicit stream warning' }
         if ([IO.File]::ReadAllText($special) -ne "original $seed") { throw 'Source changed' }
         return
     }
@@ -78,6 +79,10 @@ function Test-GeneratedProfile([int]$seed) {
         [void][IO.Directory]::CreateDirectory("$docs\late empty")
         $check = & "$repo\restore.ps1" -Check -BackupPath $snapshot -ProfilePath $source 6>&1
         if (!$LASTEXITCODE -or "$check" -notmatch 'late empty') { throw 'Unrecorded empty folder got clearance' }
+        $log = & "$repo\restore.ps1" -AddMissing -BackupPath $snapshot -ProfilePath $source -Yes 6>&1
+        if ($LASTEXITCODE) { throw "Empty folder top-up failed. $log" }
+        $log = & "$repo\restore.ps1" -BackupPath $snapshot -ProfilePath $dest -Yes 6>&1
+        if ($LASTEXITCODE -or ![IO.Directory]::Exists("$dest\Documents\late empty")) { throw 'Empty folder lost on retry' }
     }
 }
 

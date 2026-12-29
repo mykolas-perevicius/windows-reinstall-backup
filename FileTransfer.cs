@@ -104,3 +104,37 @@ public static class ProfileTransfer {
         }
     }
 }
+
+// Enumerate NTFS streams on extended paths, including directory streams.
+public static class ProfileStreamCheck {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct StreamData {
+        public long Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 296)]
+        public string Name;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr FindFirstStreamW(string file, int level, out StreamData data, int flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool FindNextStreamW(IntPtr handle, out StreamData data);
+    [DllImport("kernel32.dll")]
+    static extern bool FindClose(IntPtr handle);
+
+    public static bool HasNamedStreams(string path) {
+        StreamData data;
+        var handle = FindFirstStreamW(@"\\?\" + path, 0, out data, 0);
+        if (handle == new IntPtr(-1)) {
+            int error = Marshal.GetLastWin32Error();
+            if (error == 38) return false; // Directory without a data stream.
+            throw new Win32Exception(error);
+        }
+        try {
+            do {
+                if (data.Name != "::$DATA") return true;
+            } while (FindNextStreamW(handle, out data));
+            int error = Marshal.GetLastWin32Error();
+            if (error != 38) throw new Win32Exception(error); // ERROR_HANDLE_EOF
+            return false;
+        } finally { FindClose(handle); }
+    }
+}

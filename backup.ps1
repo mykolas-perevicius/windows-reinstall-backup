@@ -66,6 +66,9 @@ function Add-Entry($relative, $bulk=$false) {
         $source = Resolve-Entry $profileRoot $relative
         $attributes = Get-Attributes $source
         if ($null -eq $attributes) { throw "Source disappeared at $relative" }
+        if ($IsWindows -and [ProfileStreamCheck]::HasNamedStreams($source)) {
+            throw 'Additional NTFS data streams cannot be saved. Preserve this item separately.'
+        }
         $directory = [bool]($attributes -band 16)
         if ($relative -in $folders -and !$directory) { throw "Expected folder at $relative" }
         if (!$group -and !$directory) { throw "Expected directory at $relative" }
@@ -146,6 +149,7 @@ try {
         if ($null -ne (Get-Attributes $backup)) { throw 'Backup already exists' }
         [void][IO.Directory]::CreateDirectory($payload)
     }
+    if ($IsWindows) { Initialize-StreamCheck }
     $started = [datetime]::UtcNow.Ticks
     $script:logicalBytes = 0L
     $script:itemCount = 0
