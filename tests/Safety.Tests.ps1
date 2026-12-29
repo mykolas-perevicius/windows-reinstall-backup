@@ -17,6 +17,78 @@ BeforeAll {
     }
 }
 Describe 'Profile copy' {
+    It 'keeps inventory-only success separate from wipe clearance and rejects a wrong profile' {
+        $snapshot = Snapshot
+        $options = @('-BackupPath',$snapshot,'-Check')
+        $r = Run-Script restore $options
+        $r.Code | Should -Be 0
+        $r.Text.Trim() | Should -Match '(?m)^NOT SAFE TO WIPE.*\z'
+        [void][IO.Directory]::CreateDirectory("$target/Documents")
+        [IO.File]::Copy("$src/$file","$target/$file")
+        $r = Run-Script restore ($options + @('-ProfilePath',$target,'-AddMissing','-Yes'))
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'profile path does not match'
+        $r.Text.Trim() | Should -Match '(?m)^NOT SAFE TO WIPE.*\z'
+    }
+    It 'checks a ZIP against its source without changing it' {
+        (Backup @('-Compress')).Code | Should -Be 0
+        $zip = [IO.Directory]::GetFiles($out,'*.zip')[0]
+        $hash = (Get-FileHash $zip).Hash
+        $options = @('-Check','-BackupPath',$zip,'-ProfilePath',$src)
+        $r = Run-Script restore $options
+        $r.Text.Trim() | Should -Match '(?m)^SAFE TO WIPE.*\z'
+        [IO.File]::WriteAllText("$src/Documents/late",'added')
+        $r = Run-Script restore ($options + @('-AddMissing','-Yes'))
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'ZIP files are read-only'
+        (Get-FileHash $zip).Hash | Should -Be $hash
+    }
+    It 'handles excluded folders, out-of-selection files and sensitive files separately' {
+        [void][IO.Directory]::CreateDirectory("$src/Downloads")
+        [IO.File]::WriteAllText("$src/Downloads/test",'demo')
+        [IO.File]::WriteAllText("$src/other",'sample')
+        [IO.File]::WriteAllText("$src/Documents/.env",'fixture')
+        (Backup @('-ExcludeDownloads')).Code | Should -Be 0
+        $snapshot = [IO.Directory]::GetDirectories($out)[0]
+        $options = @('-BackupPath',$snapshot,'-ProfilePath',$src,'-AddMissing','-Yes')
+        $r = Run-Script restore $options
+        $r.Text | Should -Match 'Skipped on purpose \(2\)'
+        $r.Text | Should -Match 'Sensitive \(1\)'
+        (Run-Script restore ($options + '-IncludeSkipped')).Code | Should -Be 1
+        [IO.File]::Exists("$snapshot/Files/Documents/.env") | Should -BeFalse
+        $r = Run-Script restore ($options + '-IncludeSensitive')
+        $r.Code | Should -Be 0 -Because $r.Text
+        (Restore).Code | Should -Be 0
+        [IO.File]::ReadAllText("$target/other") | Should -Be sample
+        [IO.File]::ReadAllText("$target/Downloads/test") | Should -Be demo
+        [IO.File]::ReadAllText("$target/Documents/.env") | Should -Be fixture
+    }
+    It 'previews a top-up and refuses to amend corrupt or interrupted backup data' {
+        $snapshot = Snapshot
+        $options = @('-BackupPath',$snapshot,'-ProfilePath',$src,'-AddMissing','-Yes')
+        $hash = (Get-FileHash "$snapshot/manifest.json").Hash
+        [IO.File]::WriteAllText("$src/Documents/new",'added')
+        $r = Run-Script restore ($options + '-WhatIf')
+        $r.Text | Should -Match 'Would add or update Documents/new'
+        [IO.File]::Exists("$snapshot/Files/Documents/new") | Should -BeFalse
+        [IO.File]::WriteAllText("$snapshot/Adding.lock",'')
+        (Run-Script restore $options).Code | Should -Be 1
+        [IO.File]::Delete("$snapshot/Adding.lock")
+        [IO.File]::WriteAllText("$snapshot/Files/$file",'other')
+        $r = Run-Script restore $options
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'Missing or different files: 2'
+        (Get-FileHash "$snapshot/manifest.json").Hash | Should -Be $hash
+        [IO.File]::Exists("$snapshot/Files/Documents/new") | Should -BeFalse
+    }
+    It 'treats unseen linked subtrees as unknown and never follows a link' {
+        $snapshot = Snapshot
+        [void][IO.Directory]::CreateSymbolicLink("$src/Documents/link",$target)
+        $r = Run-Script restore @('-Check','-BackupPath',$snapshot,'-ProfilePath',$src)
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'Unchecked locations: 1'
+        $r.Text.Trim() | Should -Match '(?m)^NOT SAFE TO WIPE.*\z'
+    }
     It 'reports every missing or damaged file, and distinguishes skipped items' {
         [IO.File]::WriteAllText("$src/Documents/another",'second')
         [IO.File]::WriteAllText("$src/Documents/.env",'sample')

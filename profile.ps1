@@ -235,9 +235,11 @@ function Publish-TopUp($eligible) {
                     [void](Resolve-Entry $payload $action.Name)
                     Assert-Content $dest $action.Old
                 }
-                $action.Saved = [IO.Path]::Combine($batch,'old',$action.Name.Replace('/',$separator))
+                $area = if ($action.Old -is [bool]) { 'metadata' } else { 'old' }
+                $action.Saved = [IO.Path]::Combine($batch,$area,$action.Name.Replace('/',$separator))
                 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($action.Saved))
-                [IO.File]::Replace($action.Temp,$dest,$action.Saved)
+                try { [IO.File]::Replace($action.Temp,$dest,$action.Saved) }
+                catch { throw "Replace failed for $($action.Name). $_" }
             } else {
                 [void](Resolve-Entry $payload $action.Name)
                 $parent = [IO.Path]::GetDirectoryName($dest)

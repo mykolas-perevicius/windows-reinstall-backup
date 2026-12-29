@@ -51,6 +51,20 @@ function Test-ProfileCoverage {
     Require ($LASTEXITCODE -eq 0 -and [IO.File]::ReadAllText("$trial\Documents\late.txt") -eq 'created during backup' -and
         [IO.File]::ReadAllText("$trial\Documents\2.txt") -eq 'invented-X') 'Updated backup restores both missing and changed bytes'
 
+    # Permit inventory reads but deny the final manifest swap after payload publication.
+    [IO.File]::WriteAllText("$docs\2.txt",'another edit')
+    [IO.File]::WriteAllText("$docs\pending.txt",'pending')
+    $manifestLock = [IO.File]::Open("$copy\manifest.json",'Open','Read','Read')
+    try {
+        Invoke-TestCommand restore ($options + @('-AddMissing','-ReportPath',"$work\rollback.txt")) 1
+        Require ([IO.File]::ReadAllText("$work\rollback.txt") -match 'Replace.*manifest.json') 'Manifest swap was blocked after staging'
+    } finally { $manifestLock.Dispose() }
+    Require ([IO.File]::ReadAllText("$copy\Files\Documents\2.txt") -eq 'invented-X' -and
+        ![IO.File]::Exists("$copy\Files\Documents\pending.txt")) 'Rollback restored old bytes and removed the new file'
+    Invoke-TestCommand restore @('-Check','-BackupPath',$copy)
+    [IO.File]::WriteAllText("$docs\2.txt",'invented-X')
+    [IO.File]::Delete("$docs\pending.txt")
+
     [IO.File]::WriteAllText("$sample\outside.txt",'intentionally omitted')
     [IO.File]::WriteAllText("$docs\.env",'fixture')
     [IO.File]::WriteAllText("$docs\offline.txt",'offline flag fixture')
