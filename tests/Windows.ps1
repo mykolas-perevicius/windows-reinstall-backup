@@ -1,5 +1,5 @@
 # Run only in an ephemeral GitHub-hosted Windows job.
-param([ValidateSet('Recovery','Small','Sparse','Interrupt','Guide')][string]$Suite='Recovery')
+param([ValidateSet('Recovery','Small','Sparse','BackupKill','RestoreKill','UpdateKill','Guide')][string]$Suite='Recovery')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -41,13 +41,13 @@ function Save-Sample($folder, $expected=0, $extra=@()) {
 foreach ($letter in 'Q','R') {
     if ([IO.DriveInfo]::GetDrives().Name -contains "${letter}:\") { throw 'Test drive already in use' }
 }
-$capacity = if ($Suite -in 'Small','Sparse') { 1536 } else { 128 }
+$capacity = if ($Suite -in 'Small','Sparse','BackupKill','RestoreKill','UpdateKill') { 1536 } else { 128 }
 try {
     DiskPart-Script @("create vdisk file=`"$disk`" maximum=$capacity type=expandable",
         'attach vdisk','create partition primary','format fs=ntfs quick label=SampleOnly','assign letter=Q')
     Require ([IO.DriveInfo]::new('Q').VolumeLabel -eq 'SampleOnly') 'Isolated NTFS volume'
     if ($Suite -in 'Small','Sparse') { . "$PSScriptRoot/Measure.ps1"; return }
-    if ($Suite -eq 'Interrupt') { . "$PSScriptRoot/Interrupt.ps1"; return }
+    if ($Suite -like '*Kill') { . "$PSScriptRoot/Interrupt.ps1"; return }
     if ($Suite -eq 'Guide') { . "$PSScriptRoot/Guide.ps1"; return }
     $files = @{}
     foreach ($name in 'Documents\[x] café 📚.txt','Desktop\empty','Pictures\tiny.bin',

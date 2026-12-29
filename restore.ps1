@@ -22,6 +22,7 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 
 . "$PSScriptRoot/inventory.ps1"
 . "$PSScriptRoot/profile.ps1"
+. "$PSScriptRoot/recovery.ps1"
 $original = $null
 $entries = @()
 $unsafe = 'NOT SAFE TO WIPE - keep the originals.'
@@ -73,7 +74,7 @@ function Restore-Entry($entry) {
         }
     }
     if ($WhatIfPreference) { Report Planned "restore $dest"; return }
-    Copy-Verified $source $dest $entry $previous
+    Copy-Verified $source $dest $entry $previous -Restoring
     if ($IsWindows -and $entry.PSObject.Properties['WindowsFlags']) {
         $flags = [int][IO.File]::GetAttributes($dest) -band (-bnot 3)
         [IO.File]::SetAttributes($dest,($flags -bor [int]$entry.WindowsFlags))
@@ -109,6 +110,7 @@ try {
         } else {
             $backup = Get-Root $checkedPath
             $payload = Resolve-Entry $backup 'Files'
+            Repair-InterruptedUpdate
         }
         $entries = @(Read-Inventory)
     } catch [IO.InvalidDataException] {

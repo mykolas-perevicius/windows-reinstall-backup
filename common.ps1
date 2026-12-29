@@ -105,10 +105,25 @@ function Write-Stream($source, $output) {
     } finally { $inputFile.Dispose() }
 }
 
-function Copy-Verified($source, $dest, $entry, $previous) {
+function Copy-Verified($source, $dest, $entry, $previous, [switch]$Restoring) {
     $parent = [IO.Path]::GetDirectoryName($dest)
     [void][IO.Directory]::CreateDirectory($parent)
-    $temp = [IO.Path]::Combine($parent,[IO.Path]::GetRandomFileName())
+    if ($Restoring) {
+        # Identify this file's scratch copy even after an uncatchable process exit.
+        $key = Get-ProfileId "$dest|$($entry.SHA256)"
+        $temp = [IO.Path]::Combine($parent,".reinstall-$key.partial")
+        $attr = Get-Attributes $temp
+        if ($null -ne $attr) {
+            Assert-Local $attr $temp
+            if (!('ProfileTransfer' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
+            if (![ProfileTransfer]::IsPrefix($temp,$source)) { throw "Unrecognized temporary file. Keep $temp" }
+            Write-Host "Discarding verified incomplete restore copy $temp"
+            if ($attr -band 1) { [IO.File]::SetAttributes($temp,'Normal') }
+            [IO.File]::Delete($temp)
+        }
+    } else {
+        $temp = [IO.Path]::Combine($parent,[IO.Path]::GetRandomFileName())
+    }
     $output = [IO.File]::Open($temp,'CreateNew','Write','None')
     try {
         try {
@@ -122,6 +137,10 @@ function Copy-Verified($source, $dest, $entry, $previous) {
             Assert-Content $temp $entry
         }
         [IO.File]::SetLastWriteTimeUtc($temp,[IO.File]::GetLastWriteTimeUtc($source))
+        if ($Restoring -and $IsWindows -and $entry.PSObject.Properties['WindowsFlags']) {
+            $flags = [int][IO.File]::GetAttributes($temp) -band (-bnot 3)
+            [IO.File]::SetAttributes($temp,($flags -bor [int]$entry.WindowsFlags))
+        }
         if ($previous) {
             Assert-Local (Get-Attributes $dest) $dest
             if ((Get-Digest $dest) -ne $previous) { throw "Destination changed at $dest" }
@@ -133,7 +152,10 @@ function Copy-Verified($source, $dest, $entry, $previous) {
         }
         Assert-Content $dest $entry
     } finally {
-        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+        if ([IO.File]::Exists($temp)) {
+            if ($Restoring -and $IsWindows) { [IO.File]::SetAttributes($temp,'Normal') }
+            [IO.File]::Delete($temp)
+        }
     }
 }
 
