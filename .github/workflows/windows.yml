@@ -18,7 +18,7 @@ jobs:
         shell: powershell
         run: |
           if ($PSVersionTable.PSVersion.ToString(2) -ne '5.1') { throw 'Expected 5.1' }
-          foreach ($script in 'backup.ps1','restore.ps1','start-here.ps1') {
+          foreach ($script in 'backup.ps1','restore.ps1','start-here.ps1','start-restore.ps1') {
             $message = powershell.exe -NoProfile -NonInteractive -File ".\$script"
             if ($LASTEXITCODE -ne 1 -or "$message" -notmatch 'PowerShell 7') { throw "Missing version guard in $script" }
           }
@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill, Guide, RandomA, RandomB, History]
+        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill, Guide, RandomA, RandomB, History, ReturnGuide]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

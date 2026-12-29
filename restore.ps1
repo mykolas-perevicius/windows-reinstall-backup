@@ -1,6 +1,8 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$BackupPath,
+    [switch]$Guided,
+    [string[]]$SearchRoot,
     [string]$TargetUser,
     [switch]$SelectiveRestore,
     [switch]$SkipUserFiles,
@@ -54,7 +56,8 @@ function Restore-Entry($entry) {
         return
     }
     $previous = $null
-    $source = Resolve-Entry $payload $relative
+    if ($archive) { $source = $archive.GetEntry("Files/$relative") }
+    else { $source = Resolve-Entry $payload $relative }
     if ($null -ne $attr) {
         $previous = Get-Digest $dest
         if ($previous -eq $entry.SHA256) {
@@ -62,13 +65,19 @@ function Restore-Entry($entry) {
             return
         }
         $kind = 'different'
-        if ([IO.File]::GetLastWriteTimeUtc($dest) -gt [IO.File]::GetLastWriteTimeUtc($source)) { $kind = 'newer' }
+        if ([IO.File]::GetLastWriteTimeUtc($dest) -gt (Get-SourceTime $source)) { $kind = 'newer' }
         if ($WhatIfPreference) {
             Report Planned "ask before replacing $kind file $dest"
             return
         }
         Write-Host "Conflict - $kind file $dest"
-        if ((Read-Host "Save previous copy and replace it [y/N]") -ne 'y') {
+        if ($Guided) {
+            $approval = $plan.Approved[$relative]
+            if (!$approval -or $approval.Digest -ne $previous -or $approval.Time -ne [IO.File]::GetLastWriteTimeUtc($dest)) {
+                Report Skipped "$relative kept unapproved or changed file"
+                return
+            }
+        } elseif ((Read-Host "Save previous copy and replace it [y/N]") -ne 'y') {
             Report Skipped "$relative kept $kind file"
             return
         }
@@ -85,6 +94,12 @@ function Restore-Entry($entry) {
 try {
     if ($AddMissing -and !$ProfilePath) { throw 'AddMissing requires the original -ProfilePath.' }
     if (($IncludeSkipped -or $IncludeSensitive) -and !$AddMissing) { throw 'Inclusion options require -AddMissing.' }
+    if ($Guided) {
+        if ($Check -or $WhatIfPreference -or $SelectiveRestore -or $SkipConfigs -or $SkipUserFiles) { throw 'Use the guide without other restore modes.' }
+        . "$PSScriptRoot/restore-guide.ps1"
+        $chosen = Choose-Backup
+        $BackupPath = $chosen.Path
+    }
     if (!$BackupPath) {
         foreach ($drive in [IO.DriveInfo]::GetDrives()) {
             if ($drive.IsReady) {
@@ -103,7 +118,7 @@ try {
     $isZip = [IO.File]::Exists($checkedPath) -and $checkedPath.EndsWith('.zip',[StringComparison]::OrdinalIgnoreCase)
     try {
         if ($isZip) {
-            if (!$Check) { throw 'Extract the ZIP to an empty folder before restoring' }
+            if (!$Check -and !$Guided) { throw 'Extract the ZIP to an empty folder before restoring' }
             [void](Get-Root ([IO.Path]::GetDirectoryName($checkedPath)))
             Assert-Local (Get-Attributes $checkedPath) $checkedPath
             $archive = [IO.Compression.ZipFile]::OpenRead($checkedPath)
@@ -116,7 +131,7 @@ try {
     } catch [IO.InvalidDataException] {
         $issues.Add('The ZIP is damaged or cannot be opened. Try the original backup folder.')
     } catch { $issues.Add("Cannot verify this backup. $_") }
-    finally { if ($archive) { $archive.Dispose() } }
+    finally { if ($archive -and !$Guided) { $archive.Dispose() } }
     if ($Check) {
         if ($ProfilePath) {
             try {
@@ -135,10 +150,13 @@ try {
     }
     if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
     if ($ProfilePath -and $TargetUser) { throw 'Choose one target profile' }
-    if ($ProfilePath) { $target = Get-Root $ProfilePath }
+    if ($Guided) {
+        if ($inspection.Seal -ne $chosen.Seal) { throw 'Backup changed during selection.' }
+        $target = Get-RestoreDestination
+    } elseif ($ProfilePath) { $target = Get-Root $ProfilePath }
     else { $target = Get-Profile C $TargetUser }
-    Assert-Separate $backup $target
-    Write-Host "Restore from $backup to $target"
+    Assert-Separate ($checkedPath + $separator) $target
+    Write-Host "Restore from $checkedPath to $target"
     $selected = $groups
     if ($SelectiveRestore) {
         for ($i=0; $i -lt $groups.Count; $i++) { Write-Host "$($i+1) $($groups[$i])" }
@@ -152,14 +170,28 @@ try {
         }
     }
     Write-Host "Verified $($entries.Count) entries"
-    if (!$WhatIfPreference -and (!$PSCmdlet.ShouldProcess($target,'Restore verified backup') -or
+    if ($Guided) {
+        $plan = Get-RestorePlan $entries $target
+        $entries = $plan.Entries
+    } elseif (!$WhatIfPreference -and (!$PSCmdlet.ShouldProcess($target,'Restore verified backup') -or
         (!$Yes -and (Read-Host 'Confirm backup and target profile [y/N]') -ne 'y'))) { throw 'Cancelled' }
     foreach ($entry in $entries) {
         try { Restore-Entry $entry }
         catch { Report Failed "$($entry.Path) - $_" }
     }
+    if ($Guided) { Confirm-RestoredFiles $entries $target }
 } catch {
     Report Failed "$_"
     if ($Check) { Write-Host $unsafe; exit 1 }
+} finally {
+    if ($Guided -and $archive) { $archive.Dispose() }
+}
+if ($Guided) {
+    if ($counts.Failed -or $counts.Planned) {
+        Write-Host 'RESTORE INCOMPLETE - keep your backup and review the messages above.'
+        exit 1
+    }
+    Write-Host 'EVERYTHING SELECTED CAME BACK - the destination matches the recorded files and folders.'
+    exit 0
 }
 Finish

@@ -18,7 +18,10 @@ foreach ($commit in $versions) {
     if ($LASTEXITCODE) { throw "Historical writer failed at $id" }
     $snapshot = Get-Snapshot $diskDir
     $target = [IO.Directory]::CreateDirectory("$work\new-$id").FullName
-    & "$repo\restore.ps1" -BackupPath $snapshot -ProfilePath $target -Yes
+    $answers = [Collections.Generic.Queue[string]]::new()
+    foreach ($answer in '1',$target,'ALL','1') { $answers.Enqueue($answer) }
+    function Read-Host { $answers.Dequeue() }
+    & "$repo\start-restore.ps1" -SearchRoot $diskDir
     Require ($LASTEXITCODE -eq 0 -and [IO.Directory]::Exists("$target\Documents\empty") -and
         [Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes("$target\Documents\[résumé] 📖.txt"),$bytes)) "Historical backup $id restored"
 }

@@ -20,9 +20,16 @@ public static class ProfileTransfer {
     }
 
     public static bool IsPrefix(string partial, string source) {
-        using (var left = File.OpenRead(partial))
-        using (var right = File.OpenRead(source)) {
-            if (left.Length > right.Length) return false;
+        return IsPrefixOfStream(partial, File.OpenRead(source));
+    }
+
+    public static bool IsPrefix(string partial, System.IO.Compression.ZipArchiveEntry entry) {
+        return IsPrefixOfStream(partial, entry.Open());
+    }
+
+    static bool IsPrefixOfStream(string partial, Stream input) {
+        using (var right = input)
+        using (var left = File.OpenRead(partial)) {
             var a = new byte[65536];
             var b = new byte[a.Length];
             int n;
@@ -73,9 +80,9 @@ public static class ProfileTransfer {
     }
 
     static readonly byte[] zeros = new byte[65536];
-    public static string Copy(FileStream input, FileStream output, bool sparse) {
+    public static string Copy(Stream input, FileStream output, bool sparse) {
         if (sparse) MarkSparse(output);
-        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(input.Length < 65536 ? 65536 : 1048576);
+        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(input.CanSeek && input.Length < 65536 ? 65536 : 1048576);
         try {
             using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
                 int n;

@@ -95,11 +95,18 @@ function Assert-Content($path, $entry) {
         (Get-Digest $path) -ne $entry.SHA256) { throw "Size or checksum mismatch at $path" }
 }
 
+function Get-SourceTime($source) {
+    if ($source -is [IO.Compression.ZipArchiveEntry]) { return $source.LastWriteTime.UtcDateTime }
+    [IO.File]::GetLastWriteTimeUtc($source)
+}
+
 function Write-Stream($source, $output) {
     if (!('ProfileTransfer' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
-    $inputFile = [IO.File]::OpenRead($source)
+    $fromZip = $source -is [IO.Compression.ZipArchiveEntry]
+    if ($fromZip) { $inputFile = $source.Open() }
+    else { $inputFile = [IO.File]::OpenRead($source) }
     try {
-        $sparse = $IsWindows -and ([IO.File]::GetAttributes($source) -band [IO.FileAttributes]::SparseFile)
+        $sparse = !$fromZip -and $IsWindows -and ([IO.File]::GetAttributes($source) -band [IO.FileAttributes]::SparseFile)
         [ProfileTransfer]::Copy($inputFile,$output,$sparse)
         $output.Flush($true)
     } finally { $inputFile.Dispose() }
@@ -136,7 +143,11 @@ function Copy-Verified($source, $dest, $entry, $previous, [switch]$Restoring) {
             if ($entry.SHA256 -ne $digest) { throw "Source changed at $source" }
             Assert-Content $temp $entry
         }
-        [IO.File]::SetLastWriteTimeUtc($temp,[IO.File]::GetLastWriteTimeUtc($source))
+        if ($source -is [IO.Compression.ZipArchiveEntry]) {
+            [IO.File]::SetLastWriteTimeUtc($temp,(Get-SourceTime $source))
+        } else {
+            [IO.File]::SetLastWriteTimeUtc($temp,[IO.File]::GetLastWriteTimeUtc($source))
+        }
         if ($Restoring -and $IsWindows -and $entry.PSObject.Properties['WindowsFlags']) {
             $flags = [int][IO.File]::GetAttributes($temp) -band (-bnot 3)
             [IO.File]::SetAttributes($temp,($flags -bor [int]$entry.WindowsFlags))
