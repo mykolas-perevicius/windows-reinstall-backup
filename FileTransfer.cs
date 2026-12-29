@@ -128,6 +128,7 @@ public sealed class TreeGuard : IDisposable {
     readonly FileSystemWatcher tree;
     readonly FileSystemWatcher parent;
     volatile bool invalid;
+    public string Reason { get; private set; }
     public bool Reliable {
         get { return !invalid && parent.EnableRaisingEvents && (tree == null || tree.EnableRaisingEvents); }
     }
@@ -152,10 +153,13 @@ public sealed class TreeGuard : IDisposable {
         watcher.Deleted += Changed;
         watcher.Renamed += Changed;
         watcher.Changed += Changed;
-        watcher.Error += (sender, e) => invalid = true;
+        watcher.Error += (sender, e) => { Reason = e.GetException().Message; invalid = true; };
         watcher.EnableRaisingEvents = true;
     }
-    void Changed(object sender, FileSystemEventArgs e) { invalid = true; }
+    void Changed(object sender, FileSystemEventArgs e) {
+        Reason = (sender == parent ? "root " : "entry ") + e.ChangeType + " " + e.Name;
+        invalid = true;
+    }
     public void Dispose() {
         invalid = true;
         if (tree != null) tree.Dispose();

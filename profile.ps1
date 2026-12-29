@@ -185,9 +185,9 @@ function Get-DiskPair {
 }
 
 function Assert-Monitors {
-    if (!$sourceGuard -or !$backupGuard -or !$sourceGuard.Reliable -or !$backupGuard.Reliable) {
-        throw 'The profile or backup changed, or monitoring was interrupted. Close apps and check again.'
-    }
+    if (!$sourceGuard -or !$backupGuard) { throw 'Monitoring could not start.' }
+    if (!$sourceGuard.Reliable) { throw "Source monitoring detected a change or error. $($sourceGuard.Reason)" }
+    if (!$backupGuard.Reliable) { throw "Backup monitoring detected a change or error. $($backupGuard.Reason)" }
 }
 
 function Get-WipeVerdict {

@@ -52,7 +52,7 @@ function Test-Refusal($label, $setup={}, $expectSafe=$false) {
         $ok = $ok -and "$result" -match 'type mismatch|folder in backup|file in backup'
     }
     Write-Host "TEST $label passed=$ok exit=$status $message"
-    if (!$ok) { $failedTests.Add($label) }
+    if (!$ok) { $result | Write-Host; $failedTests.Add($label) }
 }
 
 function Test-UnownedPartial {
@@ -80,6 +80,7 @@ if (!$IsWindows) {
     Test-Refusal linux
 } else {
     Test-Refusal unchanged {} $true
+    Test-Refusal unchanged-again {} $true
     Test-Refusal late-backup-edit {
         $timing = 'read'
         $injection = '$stamp = [IO.File]::GetLastWriteTimeUtc($source); [IO.File]::WriteAllText($source,"wrong"); [IO.File]::SetLastWriteTimeUtc($source,$stamp)'
