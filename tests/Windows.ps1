@@ -107,7 +107,7 @@ try {
     foreach ($answer in 'n','y') {
         $output = $answer | & pwsh -NoProfile -File "$repo\restore.ps1" -BackupPath $snapshot -ProfilePath $src -Yes
         $output | Write-Host
-        Require ($LASTEXITCODE -eq 0 -and "$output" -match 'newer') "Prompt for newer file with answer $answer"
+        Require ($LASTEXITCODE -eq 0 -and "$output" -match 'Conflict - newer file') "Prompt for newer file with answer $answer"
         if ($answer -eq 'n') {
             Require ([IO.File]::ReadAllText($edit) -eq 'new work') 'Declining keeps the newer bytes'
         }

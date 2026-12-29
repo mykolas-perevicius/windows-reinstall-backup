@@ -56,7 +56,8 @@ function Restore-Entry($entry) {
             Report Planned "ask before replacing $kind file $dest"
             return
         }
-        if ((Read-Host "Save previous copy and replace $kind file $dest [y/N]") -ne 'y') {
+        Write-Host "Conflict - $kind file $dest"
+        if ((Read-Host "Save previous copy and replace it [y/N]") -ne 'y') {
             Report Skipped "$relative kept $kind file"
             return
         }
