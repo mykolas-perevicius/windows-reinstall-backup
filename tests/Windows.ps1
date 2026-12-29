@@ -1,5 +1,5 @@
 # Run only in an ephemeral GitHub-hosted Windows job.
-param([ValidateSet('Recovery','Small','Sparse','BackupKill','RestoreKill','UpdateKill','Guide','RandomA','RandomB')][string]$Suite='Recovery')
+param([ValidateSet('Recovery','Small','Sparse','BackupKill','RestoreKill','UpdateKill','Guide','RandomA','RandomB','History')][string]$Suite='Recovery')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -47,6 +47,7 @@ try {
         'attach vdisk','create partition primary','format fs=ntfs quick label=SampleOnly','assign letter=Q')
     Require ([IO.DriveInfo]::new('Q').VolumeLabel -eq 'SampleOnly') 'Isolated NTFS volume'
     if ($Suite -in 'Small','Sparse') { . "$PSScriptRoot/Measure.ps1"; return }
+    if ($Suite -eq 'History') { . "$PSScriptRoot/History.ps1"; return }
     if ($Suite -like 'Random*') { . "$PSScriptRoot/RandomProfiles.ps1"; return }
     if ($Suite -like '*Kill') { . "$PSScriptRoot/Interrupt.ps1"; return }
     if ($Suite -eq 'Guide') { . "$PSScriptRoot/Guide.ps1"; return }

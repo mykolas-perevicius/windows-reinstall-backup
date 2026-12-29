@@ -13,6 +13,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Windows PowerShell 5.1 refuses all entry points before accessing files
         shell: powershell
         run: |
@@ -30,13 +31,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill, Guide, RandomA, RandomB]
+        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill, Guide, RandomA, RandomB, History]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Run isolated scenario
         shell: pwsh
         run: ./tests/Windows.ps1 -Suite ${{ matrix.suite }}

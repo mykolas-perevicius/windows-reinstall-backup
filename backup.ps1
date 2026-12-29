@@ -30,7 +30,24 @@ $appParents = @(
     'AppData/Local/Packages'
 )
 
-function Add-Entry($relative) {
+function Flush-SmallFiles {
+    if (!$pending.Count) { return }
+    [ProfileTransfer]::SaveBatch($pending.ToArray())
+    for ($i=0; $i -lt $pending.Count; $i++) {
+        $job = $pending[$i]
+        $record = $records[$i]
+        if ($job.Error) {
+            Report Failed "$($record.Path) - $($job.Error)"
+        } else {
+            $record.SHA256 = $job.Digest
+            Report Copied $record.Path
+        }
+    }
+    $pending.Clear()
+    $records.Clear()
+}
+
+function Add-Entry($relative, $bulk=$false) {
     try {
         $group = Get-Group $relative
         if (!$group -and $relative -notin $appParents -and
@@ -71,6 +88,10 @@ function Add-Entry($relative) {
                 Report Planned "back up $relative ($($entry.Size) bytes)"
             } elseif ($directory) {
                 [void][IO.Directory]::CreateDirectory($dest)
+            } elseif ($bulk -and $entry.Size -le 1MB -and !($attributes -band [IO.FileAttributes]::SparseFile)) {
+                $pending.Add([ProfileTransfer+Job]@{ Source=$source; Destination=$dest; Length=$entry.Size })
+                $records.Add($entry)
+                if ($pending.Count -ge 32) { Flush-SmallFiles }
             } else {
                 Copy-Verified $source $dest $entry $null
                 Report Copied $relative
@@ -79,9 +100,17 @@ function Add-Entry($relative) {
             $script:itemCount++
         }
         if ($directory) {
-            foreach ($child in [IO.Directory]::GetFileSystemEntries($source)) {
-                Add-Entry "$relative/$([IO.Path]::GetFileName($child))"
+            $children = [IO.Directory]::GetFileSystemEntries($source)
+            $batchFiles = $group -and !$WhatIfPreference -and $children.Count -ge 64
+            if ($batchFiles) {
+                if (!('ProfileTransfer' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
+                $pending = [Collections.Generic.List[ProfileTransfer+Job]]::new()
+                $records = [Collections.Generic.List[object]]::new()
             }
+            foreach ($child in $children) {
+                Add-Entry "$relative/$([IO.Path]::GetFileName($child))" $batchFiles
+            }
+            if ($batchFiles) { Flush-SmallFiles }
         }
     } catch { Report Failed "$relative - $_" }
 }
@@ -104,6 +133,8 @@ try {
     if ($separator -eq '\' -and [IO.Path]::GetPathRoot($profileRoot) -eq [IO.Path]::GetPathRoot($destination)) {
         throw 'Use a different backup drive'
     }
+    $computer = 'PC-' + (Get-ProfileId ([Environment]::MachineName)).Substring(0,10)
+    if (!$Estimate) { Write-Host "Computer label $computer" }
     $backup = $destination + 'WindowsBackup_' + (Get-Date -Format yyyyMMdd_HHmmss) + '_' + [guid]::NewGuid().ToString('N')
     $payload = [IO.Path]::Combine($backup,'Files')
     if (!$Estimate) { Write-Host "Backup from $profileRoot to $backup" }
@@ -132,7 +163,7 @@ try {
         $manifest = [IO.Path]::Combine($backup,'manifest.json')
         $json = ConvertTo-Json -Compress -Depth 5 -InputObject @{
             Version=1; Skipped=$skips.ToArray(); Entries=$entries.ToArray()
-            StartedUtcTicks=$started; ProfileId=(Get-ProfileId $profileRoot)
+            Computer=$computer; StartedUtcTicks=$started; ProfileId=(Get-ProfileId $profileRoot)
             ExcludeDownloads=[bool]$ExcludeDownloads
         }
         [IO.File]::WriteAllText($manifest,$json)

@@ -91,6 +91,7 @@ function Publish-TopUp($eligible) {
         }
         $manifest = $inspection.Manifest
         $manifest.Entries = @($list.Values)
+        $manifest | Add-Member -NotePropertyName UpdatedUtcTicks -NotePropertyValue ([datetime]::UtcNow.Ticks) -Force
         $json = ConvertTo-Json -Compress -Depth 6 -InputObject $manifest
         $newManifest = [IO.Path]::Combine($batch,"new-$($actions.Count)")
         [IO.File]::WriteAllText($newManifest,$json)

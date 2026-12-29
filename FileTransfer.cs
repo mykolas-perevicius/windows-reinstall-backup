@@ -39,6 +39,39 @@ public static class ProfileTransfer {
         }
     }
 
+    // Bounded workers for small files going into a brand-new snapshot only.
+    // Keep the ordinary flush, no-replace rename and independent readback.
+    public sealed class Job {
+        public string Source, Destination, Digest, Error;
+        public long Length;
+    }
+    public static void SaveBatch(Job[] jobs) {
+        var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 };
+        System.Threading.Tasks.Parallel.ForEach(jobs, options, job => {
+            try {
+                var temp = Path.Combine(Path.GetDirectoryName(job.Destination),Path.GetRandomFileName());
+                var attributes = File.GetAttributes(job.Source);
+                if (((int)attributes & 0x445400) != 0)
+                    throw new IOException("Source changed to a link, encrypted or offline file");
+                using (var input = File.OpenRead(job.Source)) {
+                    if (input.Length != job.Length) throw new IOException("Source size changed");
+                    using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                        job.Digest = Copy(input, output, false);
+                        output.Flush(true);
+                    }
+                    File.SetLastWriteTimeUtc(temp, File.GetLastWriteTimeUtc(job.Source));
+                }
+                File.Move(temp, job.Destination);
+                using (var check = File.OpenRead(job.Destination))
+                using (var sha = SHA256.Create()) {
+                    if (check.Length != job.Length ||
+                        BitConverter.ToString(sha.ComputeHash(check)).Replace("-", "") != job.Digest)
+                        throw new IOException("Size or checksum mismatch");
+                }
+            } catch (Exception ex) { job.Error = ex.Message; }
+        });
+    }
+
     static readonly byte[] zeros = new byte[65536];
     public static string Copy(FileStream input, FileStream output, bool sparse) {
         if (sparse) MarkSparse(output);
