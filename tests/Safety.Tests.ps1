@@ -17,6 +17,46 @@ BeforeAll {
     }
 }
 Describe 'Profile copy' {
+    It 'reports every missing or damaged file, and distinguishes skipped items' {
+        [IO.File]::WriteAllText("$src/Documents/another",'second')
+        [IO.File]::WriteAllText("$src/Documents/.env",'sample')
+        $snapshot = Snapshot
+        $report = "$base/report.txt"
+        $options = @('-Check','-BackupPath',$snapshot,'-ReportPath',$report)
+        (Run-Script restore ($options + '-WhatIf')).Code | Should -Be 0
+        [IO.File]::Exists($report) | Should -BeFalse
+        (Run-Script restore $options).Code | Should -Be 0
+        $text = [IO.File]::ReadAllText($report)
+        $text | Should -Match 'COMPLETE for the recorded'
+        $text | Should -Match 'potentially sensitive'
+        [IO.File]::Delete("$snapshot/Files/$file")
+        [IO.File]::WriteAllText("$snapshot/Files/Documents/another",'xxxxxx')
+        (Run-Script restore $options).Code | Should -Be 1
+        [IO.File]::ReadAllText($report) | Should -BeExactly $text
+        $result = Run-Script restore @('-Check','-BackupPath',$snapshot)
+        $result.Code | Should -Be 1
+        $result.Text | Should -Match 'INCOMPLETE'
+        $result.Text | Should -Match 'Missing.*\[x\]'
+        $result.Text | Should -Match 'another.*checksum mismatch'
+    }
+    It 'refuses to place a report in the payload' {
+        $snapshot = Snapshot
+        $report = "$snapshot/Files/report.txt"
+        (Run-Script restore @('-Check','-BackupPath',$snapshot,'-ReportPath',$report)).Code | Should -Be 1
+        [IO.File]::Exists($report) | Should -BeFalse
+    }
+    It 'checks a ZIP without extracting and refuses a truncated copy' {
+        (Backup @('-Compress')).Code | Should -Be 0
+        $zip = [IO.Directory]::GetFiles($out,'*.zip')[0]
+        $options = @('-Check','-BackupPath',$zip)
+        (Run-Script restore $options).Code | Should -Be 0
+        $writer = [IO.File]::OpenWrite($zip)
+        try { $writer.SetLength(12) } finally { $writer.Dispose() }
+        $result = Run-Script restore $options
+        $result.Code | Should -Be 1
+        $result.Text | Should -Match 'INCOMPLETE'
+        [IO.Directory]::GetDirectories($out).Count | Should -Be 1
+    }
     It 'refuses a legacy backup with only a log' {
         $snapshot = $out
         [IO.File]::WriteAllText("$out/BackupLog.txt",'demo')

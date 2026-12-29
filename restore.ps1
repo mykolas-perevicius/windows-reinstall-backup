@@ -98,12 +98,14 @@ try {
             $payload = Resolve-Entry $backup 'Files'
         }
         $entries = @(Read-Inventory)
+    } catch [IO.InvalidDataException] {
+        $issues.Add('The ZIP is damaged or cannot be opened. Try the original backup folder.')
     } catch { $issues.Add("Cannot verify this backup. $_") }
     finally { if ($archive) { $archive.Dispose() } }
     if ($Check) {
         Write-CheckReport
-        if ($issues.Count) { Report Failed 'Backup incomplete or unreadable' }
-        Finish
+        if ($issues.Count) { exit 1 }
+        exit 0
     }
     if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
     if ($ProfilePath -and $TargetUser) { throw 'Choose one target profile' }

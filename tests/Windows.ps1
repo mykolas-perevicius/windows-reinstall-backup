@@ -101,6 +101,20 @@ try {
         Require ([Linq.Enumerable]::SequenceEqual[byte]($bytes,$files[$name])) "Every byte of $name"
     }
     Require (([int][IO.File]::GetAttributes("$src\$special") -band 3) -eq 3) 'Hidden and read-only flags restored'
+    $edit = "$src\Pictures\tiny.bin"
+    [IO.File]::WriteAllText($edit,'new work')
+    [IO.File]::SetLastWriteTimeUtc($edit,[datetime]::UtcNow.AddHours(1))
+    foreach ($answer in 'n','y') {
+        $output = $answer | & pwsh -NoProfile -File "$repo\restore.ps1" -BackupPath $snapshot -ProfilePath $src -Yes
+        Require ($LASTEXITCODE -eq 0 -and "$output" -match 'newer') "Prompt for newer file with answer $answer"
+        if ($answer -eq 'n') {
+            Require ([IO.File]::ReadAllText($edit) -eq 'new work') 'Declining keeps the newer bytes'
+        }
+    }
+    $saved = [IO.Directory]::GetFiles("$src\Pictures",'tiny.bin.previous-*')
+    Require ($saved.Count -eq 1 -and [IO.File]::ReadAllText($saved[0]) -eq 'new work') 'Approval saves previous version'
+    Require ([Linq.Enumerable]::SequenceEqual[byte]([IO.File]::ReadAllBytes($edit),$files['Pictures\tiny.bin'])) 'Approval restores original bytes'
+
     $lock = [IO.File]::Open("$src\Pictures\tiny.bin",'Open','ReadWrite','None')
     try {
         $failed = Save-Sample 'R:\locked' 1
@@ -148,6 +162,22 @@ try {
     Invoke-TestCommand restore @('-Check','-BackupPath',$snapshot,'-ReportPath',"$work\missing.txt") 1
     $missing = [IO.File]::ReadAllText("$work\missing.txt")
     Require ($missing -match 'Desktop/empty' -and $missing -match 'Pictures/tiny.bin') 'Both missing files reported'
+
+    # Leave less room than the next staged restore and check its old file survives.
+    $medium = [IO.File]::Create("$src\Documents\medium.bin")
+    try { $medium.SetLength(12MB) } finally { $medium.Dispose() }
+    $limited = Save-Sample 'R:\limited'
+    [void][IO.Directory]::CreateDirectory('R:\trial\Documents')
+    $existing = 'R:\trial\Documents\medium.bin'
+    [IO.File]::WriteAllText($existing,'keep this')
+    $filler = [IO.File]::Create('R:\space.bin')
+    try { $filler.SetLength([IO.DriveInfo]::new('R').AvailableFreeSpace - 4MB) } finally { $filler.Dispose() }
+    try {
+        $output = 'y' | & pwsh -NoProfile -File "$repo\restore.ps1" -BackupPath $limited -ProfilePath R:\trial -Yes
+        Require ($LASTEXITCODE -eq 1 -and "$output" -match 'Failed - Documents/medium.bin.*space') 'Real disk-full error on restore'
+        Require ([IO.File]::ReadAllText($existing) -eq 'keep this') 'Full disk leaves the previous file intact'
+        Require ([IO.Directory]::GetFiles('R:\trial\Documents').Count -eq 2) 'No partial file left alongside the two documents'
+    } finally { [IO.File]::Delete('R:\space.bin') }
 
     # The file exceeds the entire 128 MiB test volume. Never fill a host drive.
     $large = [IO.File]::Create("$src\Documents\big.bin")

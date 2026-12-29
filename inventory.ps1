@@ -127,7 +127,7 @@ function Write-CheckReport {
         $lines += $issues | Select-Object -First 10
         if ($issues.Count -gt 10) { $lines += 'More problems are listed in the console.' }
     } else {
-        $lines += "COMPLETE for the recorded file list. All $($inspection.Files) files match."
+        $lines += "COMPLETE for the recorded file list. Files verified: $($inspection.Files)."
     }
     $lines += 'Only listed files can be verified. Check anything left out before erasing a drive.'
     if ($null -ne $inspection.Skipped) {
