@@ -8,7 +8,7 @@ $separator = [IO.Path]::DirectorySeparatorChar
 
 function Report($kind, $reason) {
     $script:counts[$kind]++
-    if ($kind -eq 'Copied' -and $Quiet) { return }
+    if ($kind -in 'Copied','Planned' -and $Quiet) { return }
     if ($kind -eq "Skipped") { $script:skips.Add($reason) }
     Write-Host "$kind - $reason"
 }
@@ -179,7 +179,7 @@ function Test-Sensitive($relative) {
     # Heuristic only. Arbitrary documents and configuration files can hold secrets.
     $stores = '^AppData/Roaming/(Mozilla|Slack|Discord|Spotify|obs-studio)(/|$)'
     $dotfiles = '^\.(gitconfig|bashrc|zshrc|bash_profile|profile)$'
-    $names = '(^|/)(\.(ssh|aws|kube|docker|gnupg|azure|git-credentials|npmrc|yarnrc|env(\..*)?)|id_(rsa|dsa|ecdsa|ed25519).*|[^/]*(password|credential|secret|token)[^/]*|[^/]+\.(pem|key|pfx|p12|kdbx|ppk))(/|$)'
+    $names = '(^|/)(\.(ssh|aws|kube|docker|gnupg|azure|git-credentials|npmrc|yarnrc|env(\..*)?)|id_(rsa|dsa|ecdsa|ed25519).*|[^/]*(password|credential|secret|token|bitlocker|recovery[-_ ]?key|licen[cs]e[-_ ]?key|authenticator|two[-_ ]?factor)[^/]*|[^/]+\.(pem|key|pfx|p12|kdbx|ppk))(/|$)'
     $relative -match $stores -or $relative -match $dotfiles -or $relative -match $names
 }
 

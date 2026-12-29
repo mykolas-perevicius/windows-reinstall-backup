@@ -43,7 +43,13 @@ function Stop-AtBoundary($name,$command,$options,$file,$anchor,$condition='$true
 }
 function Run-Real($command,$options) {
     function Read-Host { 'y' }
-    & "$repo\$command.ps1" @options
+    $parameters = @{}
+    for ($n=0; $n -lt $options.Length; $n++) {
+        $key = $options[$n].TrimStart('-')
+        if ($key -in 'ProfilePath','DestinationPath','BackupPath') { $parameters[$key] = $options[++$n] }
+        else { $parameters[$key] = $true }
+    }
+    & "$repo\$command.ps1" @parameters
     if ($LASTEXITCODE -ne 0) { throw "Retry failed for $command" }
 }
 function Assert-Bytes($folder,$expected,$label) {

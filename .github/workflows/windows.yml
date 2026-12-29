@@ -13,11 +13,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Windows PowerShell 5.1 refuses both commands before accessing files
+      - name: Windows PowerShell 5.1 refuses all entry points before accessing files
         shell: powershell
         run: |
           if ($PSVersionTable.PSVersion.ToString(2) -ne '5.1') { throw 'Expected 5.1' }
-          foreach ($script in 'backup.ps1','restore.ps1') {
+          foreach ($script in 'backup.ps1','restore.ps1','start-here.ps1') {
             $message = powershell.exe -NoProfile -NonInteractive -File ".\$script"
             if ($LASTEXITCODE -ne 1 -or "$message" -notmatch 'PowerShell 7') { throw "Missing version guard in $script" }
           }
@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill]
+        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill, Guide]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

@@ -8,6 +8,8 @@ param(
     [string]$ProfilePath,
     [string]$DestinationPath,
     [switch]$IncludeSensitive,
+    [switch]$Estimate,
+    [switch]$PassThru,
     [switch]$Quiet,
     [switch]$Yes
 )
@@ -16,6 +18,8 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
     exit 1
 }
 . "$PSScriptRoot/common.ps1"
+
+if ($Estimate) { $WhatIfPreference = $true }
 
 # Walk only these parents to reach the selected application settings.
 $appParents = @(
@@ -60,7 +64,8 @@ function Add-Entry($relative) {
                 $script:fileCount++
                 if ($IsWindows) { $entry.WindowsFlags = [int]$attributes -band 3 }
                 $entry.Size = [IO.FileInfo]::new($source).Length
-                if ($WhatIfPreference) { $entry.SHA256 = Get-Digest $source }
+                $script:logicalBytes += $entry.Size
+                if ($WhatIfPreference -and !$Estimate) { $entry.SHA256 = Get-Digest $source }
             }
             if ($WhatIfPreference) {
                 Report Planned "back up $relative ($($entry.Size) bytes)"
@@ -70,7 +75,8 @@ function Add-Entry($relative) {
                 Copy-Verified $source $dest $entry $null
                 Report Copied $relative
             }
-            $entries.Add($entry)
+            if (!$Estimate) { $entries.Add($entry) }
+            $script:itemCount++
         }
         if ($directory) {
             foreach ($child in [IO.Directory]::GetFileSystemEntries($source)) {
@@ -100,7 +106,7 @@ try {
     }
     $backup = $destination + 'WindowsBackup_' + (Get-Date -Format yyyyMMdd_HHmmss) + '_' + [guid]::NewGuid().ToString('N')
     $payload = [IO.Path]::Combine($backup,'Files')
-    Write-Host "Backup from $profileRoot to $backup"
+    if (!$Estimate) { Write-Host "Backup from $profileRoot to $backup" }
     Write-Warning 'Backup and ZIP are unencrypted. Use private encrypted storage. Check all skips before wiping.'
     if ($IncludeSensitive) { Write-Warning 'Sensitive stores including private keys may be copied in clear text.' }
     if (!$WhatIfPreference) {
@@ -110,6 +116,8 @@ try {
         [void][IO.Directory]::CreateDirectory($payload)
     }
     $started = [datetime]::UtcNow.Ticks
+    $script:logicalBytes = 0L
+    $script:itemCount = 0
     $script:fileCount = 0
     $entries = [Collections.Generic.List[object]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -138,6 +146,12 @@ try {
             Write-Host "Extra archive $backup.zip (keep verified folder)"
         }
     } elseif ($WhatIfPreference -and $Compress) { Write-Host "Would also create $backup.zip" }
+    if (!$counts.Failed -and ($Estimate -or $PassThru)) {
+        [pscustomobject]@{
+            Files=$fileCount; Items=$itemCount; Bytes=$logicalBytes; Skipped=$counts.Skipped
+            Path=$(if (!$WhatIfPreference) { $backup })
+        }
+    }
     if ($counts.Failed) { Write-Warning 'Incomplete backup. Keep the originals.' }
 } catch { Report Failed "$_" }
 Finish
