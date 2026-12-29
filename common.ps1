@@ -8,6 +8,7 @@ $separator = [IO.Path]::DirectorySeparatorChar
 
 function Report($kind, $reason) {
     $script:counts[$kind]++
+    if ($kind -eq 'Copied' -and $Quiet) { return }
     if ($kind -eq "Skipped") { $script:skips.Add($reason) }
     Write-Host "$kind - $reason"
 }
@@ -95,9 +96,11 @@ function Assert-Content($path, $entry) {
 }
 
 function Write-Stream($source, $output) {
+    if (!('ProfileTransfer' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
     $inputFile = [IO.File]::OpenRead($source)
     try {
-        $inputFile.CopyTo($output)
+        $sparse = $IsWindows -and ([IO.File]::GetAttributes($source) -band [IO.FileAttributes]::SparseFile)
+        [ProfileTransfer]::Copy($inputFile,$output,$sparse)
         $output.Flush($true)
     } finally { $inputFile.Dispose() }
 }
@@ -109,9 +112,15 @@ function Copy-Verified($source, $dest, $entry, $previous) {
     $output = [IO.File]::Open($temp,'CreateNew','Write','None')
     try {
         try {
-            Write-Stream $source $output
+            $digest = Write-Stream $source $output
         } finally { $output.Dispose() }
-        Assert-Content $temp $entry
+        if (!$entry.SHA256) {
+            # Fresh backup. The destination is new and gets read back after publishing.
+            $entry.SHA256 = $digest
+        } else {
+            if ($entry.SHA256 -ne $digest) { throw "Source changed at $source" }
+            Assert-Content $temp $entry
+        }
         [IO.File]::SetLastWriteTimeUtc($temp,[IO.File]::GetLastWriteTimeUtc($source))
         if ($previous) {
             Assert-Local (Get-Attributes $dest) $dest

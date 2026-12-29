@@ -8,6 +8,7 @@ param(
     [string]$ProfilePath,
     [string]$DestinationPath,
     [switch]$IncludeSensitive,
+    [switch]$Quiet,
     [switch]$Yes
 )
 if ($PSVersionTable.PSVersion.Major -lt 7) {
@@ -59,7 +60,7 @@ function Add-Entry($relative) {
                 $script:fileCount++
                 if ($IsWindows) { $entry.WindowsFlags = [int]$attributes -band 3 }
                 $entry.Size = [IO.FileInfo]::new($source).Length
-                $entry.SHA256 = Get-Digest $source
+                if ($WhatIfPreference) { $entry.SHA256 = Get-Digest $source }
             }
             if ($WhatIfPreference) {
                 Report Planned "back up $relative ($($entry.Size) bytes)"
@@ -121,7 +122,7 @@ try {
     if (!$counts.Failed -and !$fileCount) { throw 'No selected files found' }
     if (!$counts.Failed -and !$WhatIfPreference) {
         $manifest = [IO.Path]::Combine($backup,'manifest.json')
-        $json = ConvertTo-Json -Depth 5 -InputObject @{
+        $json = ConvertTo-Json -Compress -Depth 5 -InputObject @{
             Version=1; Skipped=$skips.ToArray(); Entries=$entries.ToArray()
             StartedUtcTicks=$started; ProfileId=(Get-ProfileId $profileRoot)
             ExcludeDownloads=[bool]$ExcludeDownloads

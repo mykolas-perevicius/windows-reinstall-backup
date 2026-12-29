@@ -11,6 +11,7 @@ param(
     [switch]$IncludeSkipped,
     [switch]$IncludeSensitive,
     [string]$ReportPath,
+    [switch]$Quiet,
     [switch]$Yes
 )
 if ($PSVersionTable.PSVersion.Major -lt 7) {
