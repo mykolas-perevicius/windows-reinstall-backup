@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill, Guide]
+        suite: [Small, Sparse, BackupKill, RestoreKill, UpdateKill, Guide, RandomA, RandomB]
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
