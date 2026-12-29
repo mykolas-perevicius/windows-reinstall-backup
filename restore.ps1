@@ -6,6 +6,8 @@ param(
     [switch]$SkipUserFiles,
     [switch]$SkipConfigs,
     [string]$ProfilePath,
+    [switch]$Check,
+    [string]$ReportPath,
     [switch]$Yes
 )
 if ($PSVersionTable.PSVersion.Major -lt 7) {
@@ -14,50 +16,7 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 }
 . "$PSScriptRoot/common.ps1"
 
-function Assert-Inventory($directory, $prefix) {
-    foreach ($item in [IO.Directory]::GetFileSystemEntries($directory)) {
-        $relative = $prefix + [IO.Path]::GetFileName($item)
-        $attr = Get-Attributes $item
-        Assert-Local $attr $item
-        if (!$known.Contains($relative)) { throw "Unlisted entry $relative" }
-        if ($attr -band 16) { Assert-Inventory $item "$relative/" }
-    }
-}
-
-function Read-Inventory {
-    $manifest = Resolve-Entry $backup 'manifest.json'
-    $seal = Resolve-Entry $backup 'manifest.json.sha256'
-    if (![IO.File]::Exists($seal)) { throw 'Missing manifest checksum. Incomplete or older backup.' }
-    if ([IO.File]::ReadAllText($seal) -ne (Get-Digest $manifest)) { throw 'Manifest checksum mismatch' }
-    $data = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json
-    if ($data.Version -ne 1 -or $data.Entries -isnot [array] -or !$data.Entries.Count) { throw 'Invalid manifest' }
-    $listed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($entry in $data.Entries) {
-        $relative = $entry.Path
-        if ($relative -isnot [string] -or !(Get-Group $relative) -or !$listed.Add($relative) -or
-            $entry.Directory -isnot [bool] -or ($entry.Size -isnot [long] -and $entry.Size -isnot [int]) -or
-            $entry.Size -lt 0 -or $entry.SHA256 -isnot [string]) { throw "Invalid or duplicate entry $relative" }
-        [void]$known.Add($relative)
-        $source = Resolve-Entry $payload $relative
-        $attr = Get-Attributes $source
-        if ($null -eq $attr -or [bool]($attr -band 16) -ne $entry.Directory) { throw "Missing or wrong type at $relative" }
-        if ($entry.Directory) {
-            if ($entry.Size -or $entry.SHA256) { throw "Invalid directory entry $relative" }
-        } else {
-            if ($entry.SHA256 -notmatch '^[a-f0-9]{64}$') { throw "Invalid checksum $relative" }
-            Assert-Content $source $entry
-        }
-        # Application settings can have unlisted parent directories.
-        $parent = [IO.Path]::GetDirectoryName($relative).Replace($separator,'/')
-        while ($parent) {
-            if (!$known.Add($parent)) { break }
-            $parent = [IO.Path]::GetDirectoryName($parent).Replace($separator,'/')
-        }
-    }
-    Assert-Inventory $payload ''
-    $data.Entries
-}
+. "$PSScriptRoot/inventory.ps1"
 
 function Restore-Entry($entry) {
     $relative = $entry.Path
@@ -104,6 +63,10 @@ function Restore-Entry($entry) {
     }
     if ($WhatIfPreference) { Report Planned "restore $dest"; return }
     Copy-Verified $source $dest $entry $previous
+    if ($IsWindows -and $entry.PSObject.Properties['WindowsFlags']) {
+        $flags = [int][IO.File]::GetAttributes($dest) -band (-bnot 3)
+        [IO.File]::SetAttributes($dest,($flags -bor [int]$entry.WindowsFlags))
+    }
     Report Copied $relative
 }
 
@@ -117,9 +80,32 @@ try {
         }
         $BackupPath = Read-Host 'Enter full backup folder path'
     }
-    $backup = Get-Root $BackupPath
-    if ($null -eq (Get-Attributes ($backup + "manifest.json"))) { throw "Missing manifest. Incomplete or legacy backup. Recover manually into an empty folder." }
-    $payload = Get-Root ($backup + 'Files')
+    if ($Check -and ($ProfilePath -or $TargetUser -or $SelectiveRestore -or $SkipConfigs -or $SkipUserFiles)) {
+        throw 'Check inspects the entire backup. Omit restore options.'
+    }
+    if ($ReportPath -and !$Check) { throw 'ReportPath requires -Check' }
+    $checkedPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BackupPath).TrimEnd($separator)
+    if (!$checkedPath -or $checkedPath -match '^[a-z]:$') { throw 'Choose a backup folder or ZIP, not a drive root' }
+    $isZip = [IO.File]::Exists($checkedPath) -and $checkedPath.EndsWith('.zip',[StringComparison]::OrdinalIgnoreCase)
+    try {
+        if ($isZip) {
+            if (!$Check) { throw 'Extract the ZIP to an empty folder before restoring' }
+            [void](Get-Root ([IO.Path]::GetDirectoryName($checkedPath)))
+            Assert-Local (Get-Attributes $checkedPath) $checkedPath
+            $archive = [IO.Compression.ZipFile]::OpenRead($checkedPath)
+        } else {
+            $backup = Get-Root $checkedPath
+            $payload = Resolve-Entry $backup 'Files'
+        }
+        $entries = @(Read-Inventory)
+    } catch { $issues.Add("Cannot verify this backup. $_") }
+    finally { if ($archive) { $archive.Dispose() } }
+    if ($Check) {
+        Write-CheckReport
+        if ($issues.Count) { Report Failed 'Backup incomplete or unreadable' }
+        Finish
+    }
+    if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
     if ($ProfilePath -and $TargetUser) { throw 'Choose one target profile' }
     if ($ProfilePath) { $target = Get-Root $ProfilePath }
     else { $target = Get-Profile C $TargetUser }
@@ -137,7 +123,6 @@ try {
             }
         }
     }
-    $entries = @(Read-Inventory)
     Write-Host "Verified $($entries.Count) entries"
     if (!$WhatIfPreference -and (!$PSCmdlet.ShouldProcess($target,'Restore verified backup') -or
         (!$Yes -and (Read-Host 'Confirm backup and target profile [y/N]') -ne 'y'))) { throw 'Cancelled' }

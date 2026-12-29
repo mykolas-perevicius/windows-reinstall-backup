@@ -58,6 +58,7 @@ function Add-Entry($relative) {
             $entry = [ordered]@{ Path=$relative; Directory=$directory; Size=0; SHA256='' }
             if (!$directory) {
                 $script:fileCount++
+                if ($IsWindows) { $entry.WindowsFlags = [int]$attributes -band 3 }
                 $entry.Size = [IO.FileInfo]::new($source).Length
                 $entry.SHA256 = Get-Digest $source
             }
@@ -120,7 +121,7 @@ try {
     if (!$counts.Failed -and !$fileCount) { throw 'No selected files found' }
     if (!$counts.Failed -and !$WhatIfPreference) {
         $manifest = [IO.Path]::Combine($backup,'manifest.json')
-        $json = ConvertTo-Json -Depth 5 -InputObject @{ Version=1; Entries=$entries.ToArray() }
+        $json = ConvertTo-Json -Depth 5 -InputObject @{ Version=1; Skipped=$skips.ToArray(); Entries=$entries.ToArray() }
         [IO.File]::WriteAllText($manifest,$json)
         if (![string]::Equals([IO.File]::ReadAllText($manifest),$json)) { throw 'Manifest write failed' }
         [IO.File]::WriteAllText("$manifest.sha256",(Get-Digest $manifest))

@@ -1,12 +1,14 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:counts = @{ Copied=0; Planned=0; Skipped=0; Failed=0 }
+$script:skips = [Collections.Generic.List[string]]::new()
 $folders = 'Documents','Desktop','Pictures','Videos','Music','Downloads'
 $groups = $folders + @('SSH','Git','VSCode','Terminal','Browser','GameConfigs','Roaming')
 $separator = [IO.Path]::DirectorySeparatorChar
 
 function Report($kind, $reason) {
     $script:counts[$kind]++
+    if ($kind -eq "Skipped") { $script:skips.Add($reason) }
     Write-Host "$kind - $reason"
 }
 
