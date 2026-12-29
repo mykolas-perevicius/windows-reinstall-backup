@@ -30,3 +30,4 @@ ehthumbs.db
 
 # Test files
 test_*.ps1
+testResults.xml

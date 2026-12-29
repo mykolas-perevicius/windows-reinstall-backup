@@ -1,0 +1,151 @@
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$script:counts = @{ Copied=0; Planned=0; Skipped=0; Failed=0 }
+$folders = 'Documents','Desktop','Pictures','Videos','Music','Downloads'
+$groups = $folders + @('SSH','Git','VSCode','Terminal','Browser','GameConfigs','Roaming')
+$separator = [IO.Path]::DirectorySeparatorChar
+
+function Report($kind, $reason) {
+    $script:counts[$kind]++
+    Write-Host "$kind - $reason"
+}
+
+function Finish {
+    Write-Host "Copied $($counts.Copied), planned $($counts.Planned), skipped $($counts.Skipped), failed $($counts.Failed)"
+    if ($counts.Failed) { exit 1 }
+    exit 0
+}
+
+function Assert-Name([string]$name) {
+    if (!$name -or $name -in '.','..' -or
+        $name -match '[\\/:*?"<>|\x00-\x1f]|[. ]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)') {
+        throw "Unsafe Windows name [$name]"
+    }
+}
+
+function Get-Attributes($path) {
+    try { [IO.File]::GetAttributes($path) }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $null }
+}
+
+function Assert-Local($attributes, $path) {
+    # ReparsePoint, Offline, RecallOnOpen and RecallOnDataAccess
+    if ([int]$attributes -band 0x441400) { throw "Link or cloud placeholder at $path" }
+    if ([int]$attributes -band 0x4000) { throw "Encrypted file or directory at $path" }
+}
+
+function Get-Root([string]$path) {
+    if (!$path) { throw 'Missing path' }
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+    if ($separator -eq '\' -and $full -notmatch '^[a-z]:\\') { throw 'Use a local drive' }
+    $dir = [IO.DirectoryInfo]::new($full)
+    while ($dir) {
+        $attr = Get-Attributes $dir.FullName
+        Assert-Local $attr $dir.FullName
+        if (!($attr -band [IO.FileAttributes]::Directory)) { throw "Missing directory $dir" }
+        $dir = $dir.Parent
+    }
+    [IO.Path]::GetFullPath($full).TrimEnd($separator) + $separator
+}
+
+function Assert-Separate($a, $b) {
+    if ($a.StartsWith($b,[StringComparison]::OrdinalIgnoreCase) -or
+        $b.StartsWith($a,[StringComparison]::OrdinalIgnoreCase)) { throw 'Overlapping paths' }
+}
+
+function Get-Profile($drive, $user) {
+    if (!$user) {
+        $user = Read-Host "Profile folder name (Enter for $env:USERNAME)"
+        if (!$user) { $user = $env:USERNAME }
+    }
+    Assert-Name $user
+    Get-Root "${drive}:\Users\$user"
+}
+
+# Inspect every component before descending, including missing destination parents.
+function Resolve-Entry($root, $relative) {
+    $path = $root
+    $parts = $relative.Split('/')
+    for ($i=0; $i -lt $parts.Length; $i++) {
+        Assert-Name $parts[$i]
+        $path = [IO.Path]::Combine($path,$parts[$i])
+        $attr = Get-Attributes $path
+        Assert-Local $attr $path
+        if ($null -ne $attr -and $i -lt $parts.Length-1 -and !($attr -band 16)) {
+            throw "Expected directory at $path"
+        }
+    }
+    $path
+}
+
+function Get-Digest($path) {
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+        finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+function Assert-Content($path, $entry) {
+    if ([IO.FileInfo]::new($path).Length -ne $entry.Size -or
+        (Get-Digest $path) -ne $entry.SHA256) { throw "Size or checksum mismatch at $path" }
+}
+
+function Write-Stream($source, $output) {
+    $inputFile = [IO.File]::OpenRead($source)
+    try {
+        $inputFile.CopyTo($output)
+        $output.Flush($true)
+    } finally { $inputFile.Dispose() }
+}
+
+function Copy-Verified($source, $dest, $entry, $previous) {
+    $parent = [IO.Path]::GetDirectoryName($dest)
+    [void][IO.Directory]::CreateDirectory($parent)
+    $temp = [IO.Path]::Combine($parent,[IO.Path]::GetRandomFileName())
+    $output = [IO.File]::Open($temp,'CreateNew','Write','None')
+    try {
+        try {
+            Write-Stream $source $output
+        } finally { $output.Dispose() }
+        Assert-Content $temp $entry
+        [IO.File]::SetLastWriteTimeUtc($temp,[IO.File]::GetLastWriteTimeUtc($source))
+        if ($previous) {
+            Assert-Local (Get-Attributes $dest) $dest
+            if ((Get-Digest $dest) -ne $previous) { throw "Destination changed at $dest" }
+            $saved = "$dest.previous-$([guid]::NewGuid())"
+            Write-Host "Replacing $dest and saving previous file at $saved"
+            [IO.File]::Replace($temp,$dest,$saved)
+        } else {
+            [IO.File]::Move($temp,$dest)
+        }
+        Assert-Content $dest $entry
+    } finally {
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+}
+
+# The same allowlist is applied to source enumeration and manifest entries.
+function Get-Group($relative) {
+    $top = $relative.Split('/')[0]
+    if ($relative -match '^Documents/My Games(/|$)') { return 'GameConfigs' }
+    if ($top -in $folders) { return $top }
+    switch -Regex ($relative) {
+        '^\.ssh(/|$)' { return 'SSH' }
+        '^\.(aws|docker|kube)(/|$)|^\.(gitconfig|gitignore_global|bashrc|zshrc|bash_profile|profile|vimrc|npmrc|yarnrc)$' { return 'Git' }
+        '^AppData/Roaming/Code/User/(settings\.json$|keybindings\.json$|snippets(/|$))' { return 'VSCode' }
+        '^AppData/Local/Packages/Microsoft\.WindowsTerminal[^/]*/LocalState/settings\.json$' { return 'Terminal' }
+        '^AppData/(Local/Google/Chrome/User Data/Default/Bookmarks$|Roaming/Mozilla/Firefox/Profiles(/|$))' { return 'Browser' }
+        '^AppData/Local/(Blizzard Entertainment|Activision|Epic|NVIDIA Corporation|Steam)(/|$)' { return 'GameConfigs' }
+        '^AppData/Roaming/(Spotify|Discord|Slack|obs-studio|vlc)(/|$)' { return 'Roaming' }
+    }
+}
+
+function Test-Sensitive($relative) {
+    # Heuristic only. Arbitrary documents and configuration files can hold secrets.
+    $stores = '^AppData/Roaming/(Mozilla|Slack|Discord|Spotify|obs-studio)(/|$)'
+    $dotfiles = '^\.(gitconfig|bashrc|zshrc|bash_profile|profile)$'
+    $names = '(^|/)(\.(ssh|aws|kube|docker|gnupg|azure|git-credentials|npmrc|yarnrc|env(\..*)?)|id_(rsa|dsa|ecdsa|ed25519).*|[^/]*(password|credential|secret|token)[^/]*|[^/]+\.(pem|key|pfx|p12|kdbx|ppk))(/|$)'
+    $relative -match $stores -or $relative -match $dotfiles -or $relative -match $names
+}
