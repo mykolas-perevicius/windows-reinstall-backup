@@ -43,9 +43,15 @@ try {
     $plan = & "$PSScriptRoot/backup.ps1" @options -Estimate
     if ($LASTEXITCODE -or !$plan) { throw 'Could not measure the selected files. Review the errors above.' }
     # Budget logical length even for sparse files plus room for allocation and the inventory.
-    $reserve = 16MB + 65536L * $plan.Items
+    $cluster = 65536L
+    if ($IsWindows) {
+        $volume = Get-Volume -DriveLetter $destination[0] -ErrorAction Stop
+        if ($volume.AllocationUnitSize) { $cluster = [long]$volume.AllocationUnitSize }
+    }
+    $reserve = 16MB + ($cluster + 2048L) * $plan.Items
     $free = $drive.AvailableFreeSpace
     Write-Host ("Selected {0:N0} files, {1:N0} bytes ({2:N2} GiB). Free space {3:N0} bytes." -f $plan.Files,$plan.Bytes,($plan.Bytes/1GB),$free)
+    Write-Host ("Estimated space needed with allowance: {0:N0} bytes." -f ($plan.Bytes + $reserve))
     if ($plan.Bytes + $reserve -gt $free) { throw 'Does not fit with the space allowance. Use a larger disk.' }
     Write-Host 'Fits with an allowance for file storage and the file list. Free space may change.'
     Write-Host 'Review skipped items above. This saves selected files only. It does not erase anything.'

@@ -112,8 +112,8 @@ function Copy-Verified($source, $dest, $entry, $previous, [switch]$Restoring) {
         # Identify this file's scratch copy even after an uncatchable process exit.
         $key = Get-ProfileId "$dest|$($entry.SHA256)"
         $temp = [IO.Path]::Combine($parent,".reinstall-$key.partial")
-        $attr = Get-Attributes $temp
-        if ($null -ne $attr) {
+        if ([IO.File]::Exists($temp)) {
+            $attr = Get-Attributes $temp
             Assert-Local $attr $temp
             if (!('ProfileTransfer' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
             if (![ProfileTransfer]::IsPrefix($temp,$source)) { throw "Unrecognized temporary file. Keep $temp" }
@@ -179,7 +179,7 @@ function Test-Sensitive($relative) {
     # Heuristic only. Arbitrary documents and configuration files can hold secrets.
     $stores = '^AppData/Roaming/(Mozilla|Slack|Discord|Spotify|obs-studio)(/|$)'
     $dotfiles = '^\.(gitconfig|bashrc|zshrc|bash_profile|profile)$'
-    $names = '(^|/)(\.(ssh|aws|kube|docker|gnupg|azure|git-credentials|npmrc|yarnrc|env(\..*)?)|id_(rsa|dsa|ecdsa|ed25519).*|[^/]*(password|credential|secret|token|bitlocker|recovery[-_ ]?key|licen[cs]e[-_ ]?key|authenticator|two[-_ ]?factor)[^/]*|[^/]+\.(pem|key|pfx|p12|kdbx|ppk))(/|$)'
+    $names = '(^|/)(\.(ssh|aws|kube|docker|gnupg|azure|git-credentials|npmrc|yarnrc|env(\..*)?)|id_(rsa|dsa|ecdsa|ed25519).*|[^/]*(password|credential|secret|token|bitlocker|recovery[-_ ]?key|licen[cs]e|product[-_ ]?key|login data|logins\.json|authenticator|two[-_ ]?factor)[^/]*|[^/]+\.(pem|key|pfx|p12|kdbx|ppk))(/|$)'
     $relative -match $stores -or $relative -match $dotfiles -or $relative -match $names
 }
 

@@ -83,8 +83,10 @@ $cases = switch ($Suite) {
     'BackupKill' {
         $transfer
         @(
+            @('selection','backup.ps1','$destination = Get-Root $DestinationPath'),
             @('created','backup.ps1','[void][IO.Directory]::CreateDirectory($payload)'),
             @('copied','backup.ps1','Report Copied $relative'),
+            @('enumerated','backup.ps1','if (!$counts.Failed -and !$fileCount) { throw ''No selected files found'' }'),
             @('manifest','backup.ps1','[IO.File]::WriteAllText($manifest,$json)'),
             @('sealed','backup.ps1','[IO.File]::WriteAllText("$manifest.sha256",(Get-Digest $manifest))'),
             @('compressed','backup.ps1','[IO.Compression.ZipFile]::CreateFromDirectory($backup,$partial)'),
@@ -96,7 +98,7 @@ $cases = switch ($Suite) {
         @(
             @('preflight','restore.ps1','$entries = @(Read-Inventory)'),
             @('directory','restore.ps1','else { [void][IO.Directory]::CreateDirectory($dest) }'),
-            @('approved','restore.ps1','Write-Host "Conflict - $kind file $dest"'),
+            @('conflict','restore.ps1','Write-Host "Conflict - $kind file $dest"'),
             @('replaced','common.ps1','[IO.File]::Replace($temp,$dest,$saved)'),
             @('installed','common.ps1','[IO.File]::Move($temp,$dest)'),
             @('verified','restore.ps1','Report Copied $relative')
@@ -105,6 +107,7 @@ $cases = switch ($Suite) {
     'UpdateKill' {
         $transfer
         @(
+            @('compared','profile.ps1','$eligible = @($misses | Where-Object { $null -ne $_.Candidate })'),
             @('gate','recovery.ps1','$gate = Open-UpdateGate'),
             @('collected','recovery.ps1','$manifest.Entries = @($list.Values)'),
             @('metadata','recovery.ps1','[IO.File]::WriteAllText($newManifest,$json)'),
@@ -156,7 +159,13 @@ foreach ($case in $cases) {
         $probe = [IO.Directory]::CreateDirectory("$work\probe").FullName
         Stop-AtBoundary undo restore @('-BackupPath',$base,'-ProfilePath',$probe,'-Yes') recovery.ps1 '[IO.File]::Replace($paths.Saved,$paths.Destination,$paths.Temp)'
     }
-    Prove-Snapshot $base $expected "last-good-$name"
+    # The recovery proof must not repair the input for the subsequent retry.
+    $proof = $base
+    if ($Suite -eq 'UpdateKill') {
+        $proof = "$root\interrupted-copy"
+        Copy-Item -LiteralPath $base -Destination $proof -Recurse -ErrorAction Stop
+    }
+    Prove-Snapshot $proof $expected "last-good-$name"
     $before = [IO.Directory]::GetDirectories($root)
     Run-Real $command $opts
     if ($Suite -eq 'RestoreKill') {

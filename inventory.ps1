@@ -134,6 +134,8 @@ function Write-CheckReport {
         $lines += 'INCOMPLETE or unreadable. Keep your originals. Make another backup before reinstalling.'
         $lines += $issues | Select-Object -First 10
         if ($issues.Count -gt 10) { $lines += 'More problems are listed in the console.' }
+    } elseif ($ProfilePath) {
+        $lines += "Files verified against the recorded list: $($inspection.Files)."
     } else {
         $lines += "COMPLETE for the recorded file list. Files verified: $($inspection.Files)."
     }

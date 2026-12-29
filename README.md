@@ -1,6 +1,14 @@
 # Windows reinstall backup
 
-Use PowerShell 7 on Windows. Keep all five PowerShell files together. Both commands refuse Windows PowerShell 5.1. Close apps and pause sync. Check physical disks and drive letters in Disk Management. **Keep a second copy on a separate device and try restoring files before wiping anything.**
+[Print the one-page checklist](reinstall-checklist.pdf). Keep the scripts and `FileTransfer.cs` together. From their folder, open PowerShell 7 on Windows and run the guide.
+
+```powershell
+.\start-here.ps1
+```
+
+Paste the full user folder and an existing folder on a different disk. Check the sizes, drive labels and paths. Type **COPY** to proceed or **CANCEL** to stop. The guide backs up the selected files and checks the resulting folder against the entire profile. It never asks for passwords or keys. The space estimate uses logical sizes even for sparse files and includes a storage allowance. Free space can still change.
+
+Windows PowerShell 5.1 is unsupported. Close apps and pause sync. Check physical disks and drive letters in Disk Management. **Keep a second copy on a separate device and try restoring files before wiping anything.**
 
 ## Back up and compare
 
@@ -33,7 +41,15 @@ Reports are private text files beside the backup. Use `-ReportPath` for a new fi
 - `-IncludeSkipped` expands the selection to intentionally excluded files, including unselected applications and folders.
 - `-IncludeSensitive` permits likely credentials on protected storage. Files in both categories require both switches. Name filters can miss secrets.
 
-Top-ups require a verified, idle folder and the original source path. A failed publication attempts rollback. If interrupted with `Adding.lock` present, keep the folder and previous versions intact and make a fresh backup. Never delete a lock to bypass a failed check.
+## After an interruption
+
+Keep both disks and all previous versions intact. Close other copies of the scripts and repeat the command.
+
+- Backup starts a new uniquely named folder. Ignore incomplete folders and `.zip.partial` files.
+- Restore verifies the backup again, skips identical files and restarts an interrupted file after checking its temporary bytes. You may need to approve a conflict again.
+- Top-up stages changes before switching files. An ordinary restore or repeated `-AddMissing` first rolls back an unfinished switch using `Adding.lock`. A check or preview alone leaves it untouched. Keep `Previous-*` folders private. They can contain staged data and earlier versions. Never remove the lock by hand. If recovery reports damage, preserve everything and make a fresh backup from the originals.
+
+Process interruption tests cannot simulate power loss, media failure or corruption inside a filesystem operation.
 
 ## Restore
 
@@ -52,4 +68,4 @@ Default coverage includes Documents, Desktop, Pictures, Videos, Music, Downloads
 
 Each run creates a fresh folder with `Files` and `manifest.json`. SHA-256 and byte counts detect corruption. Trust only your own backups because someone can rewrite both the inventory and its checksum. Copies preserve file contents, modification times and Windows hidden/read-only file flags. There is no live snapshot, ACL, alternate stream or hard-link preservation. Check cloud sync and recovery keys separately.
 
-Run `Invoke-Pester ./tests -CI` with Git history, PowerShell 7 and Pester 5 on Linux. Windows Actions uses invented profiles and a disposable NTFS virtual disk.
+Run `Invoke-Pester ./tests -CI` with Git history, PowerShell 7 and Pester 5 on Linux. Windows Actions uses invented profiles and disposable NTFS virtual disks. The interruption jobs pause test copies at specific operations and kill the child process. Unmodified scripts perform recovery. The Small and Sparse jobs log timings, logical size and NTFS file allocation under `MEASURE`. Use `-Quiet` to suppress per-file success lines during large runs.

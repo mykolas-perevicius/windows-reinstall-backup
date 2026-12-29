@@ -82,12 +82,21 @@ function Inspect-ProfileItem($relative, $path) {
         if ($IsWindows -and [ProfileStreamCheck]::HasNamedStreams($path)) {
             throw 'Additional NTFS data streams are not backed up'
         }
+        $prior = $index[$relative]
+        # No need to read the contents of excluded files just to report their absence.
+        if (!$prior -and !$IncludeSensitive -and (Test-Sensitive $relative)) {
+            Add-Miss 'Sensitive' 'Excluded. No verified copy.'
+            return
+        }
+        if (!$prior -and !$IncludeSkipped -and !(Test-SelectedFile $relative $excludedDownloads)) {
+            Add-Miss 'Skipped on purpose' 'Excluded. No verified copy.'
+            return
+        }
         $digest = Get-Digest $path
         $info.Refresh()
         if (!$info.Exists -or $size -ne $info.Length -or $modified -ne $info.LastWriteTimeUtc) {
             throw 'Changed during the check'
         }
-        $prior = $index[$relative]
         if ($prior -and $prior.Path -cne $relative) { throw 'Name differs by case' }
         if ($prior -and $prior.Directory) { throw 'Folder in backup, file in profile' }
         if ($prior -and $prior.Size -eq $size -and $prior.SHA256 -eq $digest) { return }
