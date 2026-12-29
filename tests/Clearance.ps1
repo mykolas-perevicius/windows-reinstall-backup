@@ -1,6 +1,8 @@
 # Synthetic data only. Where timing matters, add one deterministic mutation in
 # a disposable copy of the scripts, leaving the actual verdict code untouched.
 $ErrorActionPreference = 'Stop'
+if ($IsWindows -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    [IO.DriveInfo]::new('Q').VolumeLabel -ne 'SampleOnly')) { throw 'Run using the disposable Windows test volume' }
 if (!$IsWindows) {
     $repo = Split-Path $PSScriptRoot
     $work = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))

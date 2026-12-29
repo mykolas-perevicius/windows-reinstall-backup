@@ -125,7 +125,6 @@ try {
             if ($IsWindows) {
                 Initialize-StreamCheck
                 [TreeGuard]::PrepareDirectories($original)
-                if (!$isZip) { [TreeGuard]::PrepareDirectories($checkedPath) }
                 $sourceGuard = [TreeGuard]::new($original,$false)
             }
         }
@@ -138,6 +137,9 @@ try {
             $backup = Get-Root $checkedPath
             $payload = Resolve-Entry $backup 'Files'
             Repair-InterruptedUpdate
+            # Rollback itself changes directory metadata. Settle that work
+            # before arming the guard and starting the first inventory pass.
+            if ($sourceGuard) { [TreeGuard]::PrepareDirectories($checkedPath) }
         }
         if ($sourceGuard) { $backupGuard = [TreeGuard]::new($checkedPath,$isZip) }
         $entries = @(Read-Inventory)
