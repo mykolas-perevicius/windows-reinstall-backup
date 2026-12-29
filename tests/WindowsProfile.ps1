@@ -64,4 +64,28 @@ function Test-ProfileCoverage {
         }
         Require (![IO.File]::Exists("$copy\Files\Documents\.env") -and ![IO.File]::Exists("$copy\Files\outside.txt")) 'Top-up respects exclusions'
     } finally { $lock.Dispose() }
+    foreach ($n in 1..12) {
+        $path = "$docs\rank-$n.bin"
+        [IO.File]::WriteAllBytes($path,[byte[]]::new(2000+$n))
+        [IO.File]::SetLastWriteTimeUtc($path,[datetime]::UtcNow.AddDays(15-$n))
+    }
+    Invoke-TestCommand restore ($options + @('-ReportPath',"$work\rank.txt")) 1
+    $lines = [IO.File]::ReadAllLines("$work\rank.txt")
+    $big = [Array]::IndexOf($lines,'Ten biggest misses (known sizes)')
+    $recent = [Array]::IndexOf($lines,'Ten most recent misses (last written, UTC)')
+    Require ($big -gt 0 -and $recent -eq $big+11 -and $lines[$recent+11] -match '^Skipped on purpose') 'Exactly ten entries in each ranking before the groups'
+    foreach ($n in 1..10) {
+        if (!$lines[$big+$n].Contains("rank-$(13-$n).bin") -or !$lines[$recent+$n].Contains("rank-$n.bin")) { throw 'Wrong ranking order' }
+    }
+    Require ($lines -match 'Missing or different files: 15\.') 'Rankings sorted independently, misses counted once'
+
+    # Simulate an exhausted top-up with a single file larger than the entire test disk.
+    $large = [IO.File]::Create("$docs\oversize.bin")
+    try { $large.SetLength(135MB) } finally { $large.Dispose() }
+    $before = (Get-FileHash -LiteralPath "$copy\manifest.json").Hash
+    Invoke-TestCommand restore ($options + @('-AddMissing','-ReportPath',"$work\full-add.txt")) 1
+    $failure = [IO.File]::ReadAllText("$work\full-add.txt")
+    Require ($failure -match 'not enough space' -and $failure -match 'NOT SAFE TO WIPE') 'Failed top-up never gives wipe clearance'
+    Require ((Get-FileHash -LiteralPath "$copy\manifest.json").Hash -eq $before) 'Failed staging preserved the manifest'
+    Invoke-TestCommand restore @('-Check','-BackupPath',$copy)
 }

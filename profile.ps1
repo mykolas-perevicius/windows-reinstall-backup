@@ -99,11 +99,13 @@ function Invoke-ProfileCheck {
     }
     Assert-Separate $original ($checkedPath + $separator)
     if ($IsWindows) {
-        $sourceDisk = (Get-Partition -DriveLetter $original[0] -ErrorAction Stop).DiskNumber
-        $copyDisk = (Get-Partition -DriveLetter $checkedPath[0] -ErrorAction Stop).DiskNumber
-        if ($null -eq $sourceDisk -or $null -eq $copyDisk -or $sourceDisk -eq $copyDisk) {
-            $warnings.Add('Cannot confirm a separate backup disk.')
-        }
+        try {
+            $sourceDisk = (Get-Partition -DriveLetter $original[0] -ErrorAction Stop).DiskNumber
+            $copyDisk = (Get-Partition -DriveLetter $checkedPath[0] -ErrorAction Stop).DiskNumber
+            if ($null -eq $sourceDisk -or $null -eq $copyDisk -or $sourceDisk -eq $copyDisk) {
+                $warnings.Add('Cannot confirm a separate backup disk.')
+            }
+        } catch { $warnings.Add('Cannot identify the disks. Check the drive letters and permissions.') }
     }
     $before = Compare-Profile
     if ($AddMissing) {
@@ -113,6 +115,7 @@ function Invoke-ProfileCheck {
         if ($eligible.Count) {
             foreach ($miss in $eligible) { Write-Host "Would add or update $($miss.Path)" }
             if (!$WhatIfPreference) {
+                if (!$PSCmdlet.ShouldProcess($checkedPath,'Add missing files and keep previous versions')) { throw 'Cancelled' }
                 if (!$Yes -and (Read-Host 'Add these files to this unencrypted backup [y/N]') -ne 'y') { throw 'Cancelled' }
                 Publish-TopUp $eligible
                 $entries = @(Read-Inventory)
@@ -124,10 +127,43 @@ function Invoke-ProfileCheck {
     if (!$misses.Count -and !$warnings.Count -and !$issues.Count) {
         $after = Compare-Profile
         if (!$before.SetEquals($after)) { $warnings.Add('Profile entries changed during comparison.') }
-        if (!$isZip) {
-            $sealBefore = $inspection.Seal
+        $sealBefore = $inspection.Seal
+        $archive = $null
+        try {
+            if ($isZip) {
+                Assert-Local (Get-Attributes $checkedPath) $checkedPath
+                $archive = [IO.Compression.ZipFile]::OpenRead($checkedPath)
+            }
             $null = Read-Inventory
-            if ($sealBefore -ne $inspection.Seal) { $warnings.Add('The backup changed during comparison.') }
+        } finally { if ($archive) { $archive.Dispose() } }
+        if ($sealBefore -ne $inspection.Seal) { $warnings.Add('The backup changed during comparison.') }
+    }
+}
+
+# Watch for writes after an entry has already been hashed. A notification buffer
+# overflow or a watcher error is also evidence that the scan cannot be trusted.
+function Watch-ProfileCheck {
+    $watch = [IO.FileSystemWatcher]::new($original)
+    $prefix = [guid]::NewGuid().ToString('N')
+    $subscriptions = [Collections.Generic.List[string]]::new()
+    try {
+        $watch.IncludeSubdirectories = $true
+        $watch.NotifyFilter = 'FileName, DirectoryName, LastWrite, Size, Attributes'
+        foreach ($eventName in 'Changed','Created','Deleted','Renamed','Error') {
+            $id = "$prefix-$eventName"
+            Register-ObjectEvent -InputObject $watch -EventName $eventName -SourceIdentifier $id
+            $subscriptions.Add($id)
+        }
+        $watch.EnableRaisingEvents = $true
+        Invoke-ProfileCheck
+        if (Get-Event | Where-Object { $_.SourceIdentifier -in $subscriptions }) {
+            $warnings.Add('The profile changed or monitoring was interrupted. Close apps and check again.')
+        }
+    } finally {
+        $watch.Dispose()
+        foreach ($id in $subscriptions) {
+            Unregister-Event -SourceIdentifier $id -WhatIf:$false -Confirm:$false
+            Get-Event | Where-Object SourceIdentifier -eq $id | Remove-Event -WhatIf:$false -Confirm:$false
         }
     }
 }

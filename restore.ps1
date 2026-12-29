@@ -34,7 +34,7 @@ function Restore-Entry($entry) {
     if ($relative -match '^Documents/My Games(/|$)' -and 'Documents' -in $selected -and !$SkipUserFiles) {
         $group = 'Documents'
     }
-    if ($group -notin $selected -or ($SkipUserFiles -and $group -in $folders) -or
+    if ($group -notin $selected -or ($SkipUserFiles -and ($group -in $folders -or $group -eq 'Additional')) -or
         ($SkipConfigs -and $group -notin $folders)) {
         Report Skipped "$relative excluded by selection"
         return
@@ -118,7 +118,7 @@ try {
         if ($ProfilePath) {
             try {
                 $original = Get-Root $ProfilePath
-                Invoke-ProfileCheck
+                Watch-ProfileCheck
             } catch { $warnings.Add("Comparison or top-up failed. $_") }
         }
         $verdict = $unsafe
