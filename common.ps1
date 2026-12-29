@@ -1,3 +1,7 @@
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    Write-Host "This command requires PowerShell 7. Open pwsh instead of Windows PowerShell 5.1."
+    exit 1
+}
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:counts = @{ Copied=0; Planned=0; Skipped=0; Failed=0 }

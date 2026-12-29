@@ -1,0 +1,27 @@
+name: Windows recovery
+on:
+  push:
+    branches: [codex/safe-restore, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Windows PowerShell 5.1 refuses both commands before accessing files
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.ToString(2) -ne '5.1') { throw 'Expected 5.1' }
+          foreach ($script in 'backup.ps1','restore.ps1') {
+            $message = powershell.exe -NoProfile -NonInteractive -File ".\$script"
+            if ($LASTEXITCODE -ne 1 -or "$message" -notmatch 'PowerShell 7') { throw "Missing version guard in $script" }
+          }
+          exit 0
+      - name: PowerShell 7 on disposable NTFS
+        shell: pwsh
+        run: ./tests/Windows.ps1
