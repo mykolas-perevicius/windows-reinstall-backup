@@ -71,6 +71,13 @@ try {
     Test-ProfileCoverage
     Invoke-TestCommand restore @('-Check','-BackupPath',"$snapshot.zip",'-ProfilePath',$src,'-ReportPath',"$work\zip-check.txt")
     Require ([IO.File]::ReadAllText("$work\zip-check.txt") -match '(?m)^SAFE TO WIPE') 'Original long and hidden filenames verified against the ZIP'
+    $longFile = @($files.Keys | Where-Object { $_.Length -gt 260 })[0]
+    $streamPath = "$src\$longFile" + ':extra'
+    [IO.File]::WriteAllText($streamPath,'additional bytes')
+    try {
+        Invoke-TestCommand restore @('-Check','-BackupPath',$snapshot,'-ProfilePath',$src,'-ReportPath',"$work\streams.txt") 1
+        Require ([IO.File]::ReadAllText("$work\streams.txt") -match 'Additional NTFS data streams') 'Named stream on a long path prevents clearance'
+    } finally { [IO.File]::Delete($streamPath) }
     $report = "$work\folder.txt"
     Invoke-TestCommand restore @('-Check','-BackupPath',$snapshot,'-ReportPath',$report)
     Require ([IO.File]::ReadAllText($report).StartsWith('Backup check') -and

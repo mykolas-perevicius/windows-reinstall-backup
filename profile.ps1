@@ -1,3 +1,43 @@
+# Get-Item -Stream can fail at MAX_PATH. Ask NTFS directly using an extended
+# local path and distinguish end-of-stream enumeration from an I/O failure.
+function Initialize-StreamCheck {
+    if ('ProfileStreamCheck' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class ProfileStreamCheck {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct StreamData {
+        public long Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 296)]
+        public string Name;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr FindFirstStreamW(string file, int level, out StreamData data, int flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool FindNextStreamW(IntPtr handle, out StreamData data);
+    [DllImport("kernel32.dll")]
+    static extern bool FindClose(IntPtr handle);
+
+    public static bool HasNamedStreams(string path) {
+        StreamData data;
+        var handle = FindFirstStreamW(@"\\?\" + path, 0, out data, 0);
+        if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            do {
+                if (data.Name != "::$DATA") return true;
+            } while (FindNextStreamW(handle, out data));
+            int error = Marshal.GetLastWin32Error();
+            if (error != 38) throw new Win32Exception(error); // ERROR_HANDLE_EOF
+            return false;
+        } finally { FindClose(handle); }
+    }
+}
+'@
+}
+
 # Inspect every profile entry independently of the original backup selection.
 # A blocked subtree counts as one unknown location, never as zero missing files.
 $comparison = @{ Seen=0; Unknown=0; Complete=$false }
@@ -39,11 +79,8 @@ function Inspect-ProfileItem($relative, $path) {
             }
             return
         }
-        if ($IsWindows) {
-            $streams = @(Get-Item -LiteralPath $path -Force -Stream * -ErrorAction Stop)
-            if ($streams.Where({ $_.Stream -ne ':$DATA' }).Count) {
-                throw 'Additional NTFS data streams are not backed up'
-            }
+        if ($IsWindows -and [ProfileStreamCheck]::HasNamedStreams($path)) {
+            throw 'Additional NTFS data streams are not backed up'
         }
         $digest = Get-Digest $path
         $info.Refresh()
@@ -99,6 +136,7 @@ function Invoke-ProfileCheck {
     }
     Assert-Separate $original ($checkedPath + $separator)
     if ($IsWindows) {
+        Initialize-StreamCheck
         try {
             $sourceDisk = (Get-Partition -DriveLetter $original[0] -ErrorAction Stop).DiskNumber
             $copyDisk = (Get-Partition -DriveLetter $checkedPath[0] -ErrorAction Stop).DiskNumber

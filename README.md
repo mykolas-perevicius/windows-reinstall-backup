@@ -1,43 +1,55 @@
 # Windows reinstall backup
 
-Copy selected files from a Windows profile to another drive. **Before wiping anything, review every skip, run restore with `-WhatIf`, and open some files from a trial restore.** Keep a second copy on a separate device. A successful run only covers the files selected.
+Use PowerShell 7 on Windows. Keep all five PowerShell files together. Both commands refuse Windows PowerShell 5.1. Close apps and pause sync. Check physical disks and drive letters in Disk Management. **Keep a second copy on a separate device and try restoring files before wiping anything.**
 
-## Run
-
-Keep all four PowerShell files together. Both commands refuse Windows PowerShell 5.1. Close apps, pause sync and use PowerShell 7 on Windows. Check the actual disks and volume labels in Disk Management. Drive letters can change after reinstall, and two letters can belong to one disk.
+## Back up and compare
 
 ```powershell
 .\backup.ps1 -TargetDrive D -WhatIf
 .\backup.ps1 -TargetDrive D
-# Or copy an old E: profile to C:
+# Or read an old profile from E:
 .\backup.ps1 -SourceDrive E -TargetDrive C -Username OldUser -ExcludeDownloads -Compress
 
-# Check the exact folder printed by backup, or its ZIP, before wiping.
-.\restore.ps1 -Check -BackupPath 'D:\WindowsBackup_REPLACE_ME'
-.\restore.ps1 -Check -BackupPath 'D:\WindowsBackup_REPLACE_ME.zip' -ReportPath 'C:\Trial\check.txt'
-
-# Create the target account before restoring.
-.\restore.ps1 -BackupPath 'D:\WindowsBackup_REPLACE_ME' -TargetUser NewUser -WhatIf
-.\restore.ps1 -BackupPath 'D:\WindowsBackup_REPLACE_ME' -TargetUser NewUser -SelectiveRestore
+# Use the exact backup folder printed by the script and the original profile folder.
+$copy = 'D:\WindowsBackup_REPLACE_ME'
+$original = 'C:\Users\Sample'
+.\restore.ps1 -Check -BackupPath $copy -ProfilePath $original
+.\restore.ps1 -AddMissing -BackupPath $copy -ProfilePath $original -WhatIf
+.\restore.ps1 -AddMissing -BackupPath $copy -ProfilePath $original
 ```
 
-**Read the check report.** `-Check` compares every recorded file with its expected size and checksum without restoring or extracting anything. It saves a short, private text report beside the backup. Use `-ReportPath` for a new file in a writable folder or `-WhatIf` for console output only. Existing reports are never replaced. The console lists all findings. Complete means all listed files match. Review skipped items separately. An interrupted backup without a finished file list cannot tell you exactly what is missing.
+**Read the last line.** With `-ProfilePath`, the check walks the whole original profile, including excluded folders. The report shows the ten largest and ten most recently modified misses, then groups all misses by reason. A blocked folder counts as one unknown location. Its contents cannot be counted. A newer timestamp alone is harmless when the bytes match.
 
-Run either script without arguments for prompts. Backup defaults to C: as source. Restore uses C:\Users. For a trial use `-ProfilePath` with an existing empty folder instead of a user name. Backup also accepts an existing `-DestinationPath` instead of a drive letter. Use separate local drives on Windows. `-Yes` skips only the initial confirmation. `-WhatIf` reads files without writing and cannot guarantee space or write permissions.
+- **NOT SAFE TO WIPE** means keep the originals. Any miss, uncertainty, inaccessible location or detected activity blocks clearance. A comparison exits 1 in these cases. Close apps, download offline files, resolve permissions and check again. Even intentional exclusions count.
+- **SAFE TO WIPE** applies only to the compared profile's file contents while unchanged. A second pass checks the files again. This cannot cover other accounts, redirected data outside the profile, unsaved changes, future writes or a whole drive. Windows disk numbers cannot establish that virtual disks use independent hardware.
+- Without `-ProfilePath`, `-Check` verifies only the inventory. Exit 0 then means the recorded contents match. It never gives wipe clearance. Older manifests without a source path fingerprint can be compared but cannot authorize a wipe or top-up. Make a fresh backup.
 
-- Each run creates a unique folder. `Files` mirrors profile paths. `manifest.json` records relative names, byte sizes and SHA-256 hashes. Restore checks its checksum and all contents before writing, even for selective restores. Trust only your own backups. Anyone who changes both files can forge these checks.
-- `-Compress` adds an unencrypted ZIP. Keep the folder. Extract to an empty directory and verify with restore before relying on the ZIP. **Legacy backups** lack a manifest. Keep them intact, copy needed files into an empty staging folder and compare manually. Automated restore refuses them.
-- Use `-SkipConfigs`, `-SkipUserFiles` or the numbered menu. Identical files stay put. Every differing file, even an older one, needs an explicit **y**. Replacement saves its predecessor alongside it as `.previous-<id>`. Check available space for both copies.
-- Read the per-path reasons and final counts. Exit 0 allows intentional skips. Exit 1 means stop and inspect the failure. Fix locks, permissions, long paths, storage or missing data, then retry. Completed restores remain in place after a later error. Never rely on a partial folder or archive.
+Reports are private text files beside the backup. Use `-ReportPath` for a new file outside both trees or `-WhatIf` for console output only. The check accepts a folder or ZIP.
 
-## Coverage and privacy
+## Add missing files
 
-Includes Documents, Desktop, Pictures, Videos, Music and Downloads (unless excluded), selected shell and Git files, VS Code settings and snippets, Terminal settings, default Chrome bookmarks, selected game configs and roaming apps. My Games is also selectable separately. Check redirected folders, other browser profiles and everything outside this list independently.
+`-AddMissing` includes the comparison. It stages only eligible new or changed files, saves replaced versions in `Previous-*`, updates the manifest and checks again. Unchanged files are read for verification. **Existing ZIPs stay unchanged.** Top up the folder. Review the preview first, especially before adding either option below.
 
-**Use private encrypted storage.** Common key and password filenames, SSH, AWS, Docker, Kubernetes, Firefox profiles and several app stores are skipped by default. Back them up securely elsewhere or explicitly use `-IncludeSensitive` on protected storage. Name filters miss embedded secrets. Paths, manifests and previous copies are private too. Review restored key permissions. Environment dumps, machine inventories and automatic extension installation were removed.
+- `-IncludeSkipped` expands the selection to intentionally excluded files, including unselected applications and folders.
+- `-IncludeSensitive` permits likely credentials on protected storage. Files in both categories require both switches. Name filters can miss secrets.
 
-This copies file contents and modification times. New Windows backups also record hidden and read-only flags for restored files. It provides no live snapshot, ACL, alternate stream or hard-link preservation. Keep both trees idle and trusted. Selected junctions, symlinks, cloud placeholders and EFS files fail the run. Export ordinary local copies securely first. Verify cloud sync and recovery keys separately.
+Top-ups require a verified, idle folder and the original source path. A failed publication attempts rollback. If interrupted with `Adding.lock` present, keep the folder and previous versions intact and make a fresh backup. Never delete a lock to bypass a failed check.
 
-## Checks
+## Restore
 
-With Git history, PowerShell 7 and Pester 5, run `Invoke-Pester ./tests -CI`. Linux tests use temporary profiles. The Windows recovery workflow uses a disposable NTFS virtual disk on GitHub-hosted Windows. Test your own OneDrive, encryption and permissions separately before relying on any backup.
+```powershell
+.\restore.ps1 -BackupPath $copy -TargetUser NewUser -WhatIf
+.\restore.ps1 -BackupPath $copy -TargetUser NewUser -SelectiveRestore
+```
+
+Create the target account first. For a trial, supply `-ProfilePath` with an existing empty folder instead of a user name. Without `-Check` or `-AddMissing`, this is the **destination**. Use `-SkipConfigs`, `-SkipUserFiles` or the menu. Identical files stay put. Replacing a different file requires an explicit **y** and saves a `.previous-<id>` file alongside it. `-Yes` skips the initial confirmation only. Exit 1 means inspect the failure. Earlier completed restores remain in place.
+
+Backup and restore prompt for missing arguments. Backup defaults to C: as source and also accepts `-ProfilePath` and an existing `-DestinationPath` on another drive. Restore defaults to C:\Users. Extract ZIPs into an empty folder before restoring. Recover older backups without manifests manually into a separate empty folder.
+
+## Scope and privacy
+
+Default coverage includes Documents, Desktop, Pictures, Videos, Music, Downloads and selected developer, browser, game and app settings. **Use private encrypted storage.** The folder, reports, previous versions and ZIP are unencrypted. Common key and password filenames, SSH, AWS, Docker, Kubernetes, Firefox profiles and several app stores are excluded by default.
+
+Each run creates a fresh folder with `Files` and `manifest.json`. SHA-256 and byte counts detect corruption. Trust only your own backups because someone can rewrite both the inventory and its checksum. Copies preserve file contents, modification times and Windows hidden/read-only file flags. There is no live snapshot, ACL, alternate stream or hard-link preservation. Check cloud sync and recovery keys separately.
+
+Run `Invoke-Pester ./tests -CI` with Git history, PowerShell 7 and Pester 5 on Linux. Windows Actions uses invented profiles and a disposable NTFS virtual disk.
