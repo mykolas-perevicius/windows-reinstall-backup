@@ -47,8 +47,7 @@ function Add-Entry($relative) {
         $directory = [bool]($attributes -band 16)
         if ($relative -in $folders -and !$directory) { throw "Expected folder at $relative" }
         if (!$group -and !$directory) { throw "Expected directory at $relative" }
-        if ($group -eq 'GameConfigs' -and $relative -like 'AppData/*' -and
-            !$directory -and $relative -notmatch '\.(cfg|ini|json|xml)$') {
+        if (!$directory -and !(Test-SelectedFile $relative $ExcludeDownloads)) {
             Report Skipped "$relative outside game config types"
             return
         }
@@ -109,6 +108,7 @@ try {
         if ($null -ne (Get-Attributes $backup)) { throw 'Backup already exists' }
         [void][IO.Directory]::CreateDirectory($payload)
     }
+    $started = [datetime]::UtcNow.Ticks
     $script:fileCount = 0
     $entries = [Collections.Generic.List[object]]::new()
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -121,7 +121,11 @@ try {
     if (!$counts.Failed -and !$fileCount) { throw 'No selected files found' }
     if (!$counts.Failed -and !$WhatIfPreference) {
         $manifest = [IO.Path]::Combine($backup,'manifest.json')
-        $json = ConvertTo-Json -Depth 5 -InputObject @{ Version=1; Skipped=$skips.ToArray(); Entries=$entries.ToArray() }
+        $json = ConvertTo-Json -Depth 5 -InputObject @{
+            Version=1; Skipped=$skips.ToArray(); Entries=$entries.ToArray()
+            StartedUtcTicks=$started; ProfileId=(Get-ProfileId $profileRoot)
+            ExcludeDownloads=[bool]$ExcludeDownloads
+        }
         [IO.File]::WriteAllText($manifest,$json)
         if (![string]::Equals([IO.File]::ReadAllText($manifest),$json)) { throw 'Manifest write failed' }
         [IO.File]::WriteAllText("$manifest.sha256",(Get-Digest $manifest))

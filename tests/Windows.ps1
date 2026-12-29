@@ -67,6 +67,8 @@ try {
     }
     DiskPart-Script @("select vdisk file=`"$disk`"",'select partition 1','remove letter=Q','assign letter=R')
     $snapshot = Get-Snapshot 'R:\good'
+    . "$PSScriptRoot/WindowsProfile.ps1"
+    Test-ProfileCoverage
     $report = "$work\folder.txt"
     Invoke-TestCommand restore @('-Check','-BackupPath',$snapshot,'-ReportPath',$report)
     Require ([IO.File]::ReadAllText($report).StartsWith('Backup check') -and

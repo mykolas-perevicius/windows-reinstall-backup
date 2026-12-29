@@ -7,6 +7,9 @@ param(
     [switch]$SkipConfigs,
     [string]$ProfilePath,
     [switch]$Check,
+    [switch]$AddMissing,
+    [switch]$IncludeSkipped,
+    [switch]$IncludeSensitive,
     [string]$ReportPath,
     [switch]$Yes
 )
@@ -17,10 +20,16 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 . "$PSScriptRoot/common.ps1"
 
 . "$PSScriptRoot/inventory.ps1"
+. "$PSScriptRoot/profile.ps1"
+$original = $null
+$entries = @()
+$unsafe = 'NOT SAFE TO WIPE - keep the originals.'
+if ($AddMissing) { $Check = $true }
 
 function Restore-Entry($entry) {
     $relative = $entry.Path
     $group = Get-Group $relative
+    if (!$group) { $group = 'Additional' }
     # My Games is selectable separately and also belongs to Documents.
     if ($relative -match '^Documents/My Games(/|$)' -and 'Documents' -in $selected -and !$SkipUserFiles) {
         $group = 'Documents'
@@ -72,6 +81,8 @@ function Restore-Entry($entry) {
 }
 
 try {
+    if ($AddMissing -and !$ProfilePath) { throw 'AddMissing requires the original -ProfilePath.' }
+    if (($IncludeSkipped -or $IncludeSensitive) -and !$AddMissing) { throw 'Inclusion options require -AddMissing.' }
     if (!$BackupPath) {
         foreach ($drive in [IO.DriveInfo]::GetDrives()) {
             if ($drive.IsReady) {
@@ -81,7 +92,7 @@ try {
         }
         $BackupPath = Read-Host 'Enter full backup folder path'
     }
-    if ($Check -and ($ProfilePath -or $TargetUser -or $SelectiveRestore -or $SkipConfigs -or $SkipUserFiles)) {
+    if ($Check -and ($TargetUser -or $SelectiveRestore -or $SkipConfigs -or $SkipUserFiles)) {
         throw 'Check inspects the entire backup. Omit restore options.'
     }
     if ($ReportPath -and !$Check) { throw 'ReportPath requires -Check' }
@@ -104,8 +115,19 @@ try {
     } catch { $issues.Add("Cannot verify this backup. $_") }
     finally { if ($archive) { $archive.Dispose() } }
     if ($Check) {
+        if ($ProfilePath) {
+            try {
+                $original = Get-Root $ProfilePath
+                Invoke-ProfileCheck
+            } catch { $warnings.Add("Comparison or top-up failed. $_") }
+        }
+        $verdict = $unsafe
+        if ($comparison.Complete -and !$misses.Count -and !$warnings.Count -and !$issues.Count) {
+            $verdict = 'SAFE TO WIPE this profile only if it stays unchanged and the backup disk is kept.'
+        }
         Write-CheckReport
-        if ($issues.Count) { exit 1 }
+        Write-Host $verdict
+        if ($issues.Count -or ($ProfilePath -and $verdict -eq $unsafe)) { exit 1 }
         exit 0
     }
     if ($issues.Count) { throw ($issues -join [Environment]::NewLine) }
@@ -121,7 +143,7 @@ try {
         if ($choice -eq 'N') { throw 'Cancelled' }
         if ($choice -ne 'A') {
             $selected = foreach ($number in $choice.Split(',')) {
-                if ($number.Trim() -notmatch '^([1-9]|1[0-3])$') { throw 'Invalid selection' }
+                if ($number.Trim() -notmatch '^([1-9]|1[0-4])$') { throw 'Invalid selection' }
                 $groups[[int]$number-1]
             }
         }
@@ -133,5 +155,8 @@ try {
         try { Restore-Entry $entry }
         catch { Report Failed "$($entry.Path) - $_" }
     }
-} catch { Report Failed "$_" }
+} catch {
+    Report Failed "$_"
+    if ($Check) { Write-Host $unsafe; exit 1 }
+}
 Finish

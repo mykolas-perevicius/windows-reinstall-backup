@@ -76,6 +76,11 @@ function Assert-Entry($entry) {
 }
 
 function Read-Inventory {
+    $inspection.Files = 0
+    $inspection.Bad = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if (!$archive -and $null -ne (Get-Attributes ($backup + 'Adding.lock'))) {
+        throw 'Top-up in progress or interrupted. Keep the originals and previous versions.'
+    }
     if ($archive) {
         $zipFiles = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
         $zipDirs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -84,14 +89,17 @@ function Read-Inventory {
     $bytes = Read-Metadata 'manifest.json'
     $seal = [Text.Encoding]::UTF8.GetString((Read-Metadata 'manifest.json.sha256'))
     if ($seal -ne (Get-StreamHash ([IO.MemoryStream]::new($bytes)))) { throw 'Manifest checksum mismatch. The file list is damaged.' }
+    $inspection.Seal = $seal
     $data = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
     if ($data.Version -ne 1 -or $data.Entries -isnot [array] -or !$data.Entries.Count) { throw 'Invalid manifest' }
+    $inspection.Manifest = $data
     if ($data.PSObject.Properties['Skipped']) { $inspection.Skipped = $data.Skipped }
     $listed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($entry in $data.Entries) {
         $relative = $entry.Path
-        if ($relative -isnot [string] -or !(Get-Group $relative) -or !$listed.Add($relative) -or
+        $extra = $entry.PSObject.Properties['Supplemental'] -and $entry.Supplemental -is [bool] -and $entry.Supplemental
+        if ($relative -isnot [string] -or (!(Get-Group $relative) -and !$extra) -or !$listed.Add($relative) -or
             $entry.Directory -isnot [bool] -or ($entry.Size -isnot [long] -and $entry.Size -isnot [int]) -or
             $entry.Size -lt 0 -or $entry.SHA256 -isnot [string]) { throw "Invalid or duplicate entry $relative" }
         if ($entry.PSObject.Properties['WindowsFlags'] -and $entry.WindowsFlags -notin 0,1,2,3) { throw 'Invalid file attributes' }
@@ -100,7 +108,7 @@ function Read-Inventory {
         } elseif ($entry.SHA256 -notmatch '^[a-f0-9]{64}$') { throw "Invalid checksum $relative" }
         [void]$known.Add($relative)
         try { Assert-Entry $entry }
-        catch { $issues.Add("$relative - $_") }
+        catch { [void]$inspection.Bad.Add($relative); $issues.Add("$relative - $_") }
         # Application settings can have unlisted parent directories.
         $parent = [IO.Path]::GetDirectoryName($relative).Replace($separator,'/')
         while ($parent) {
@@ -129,22 +137,30 @@ function Write-CheckReport {
     } else {
         $lines += "COMPLETE for the recorded file list. Files verified: $($inspection.Files)."
     }
-    $lines += 'Only listed files can be verified. Check anything left out before erasing a drive.'
-    if ($null -ne $inspection.Skipped) {
-        $lines += "Left out at backup time ($($inspection.Skipped.Count) items or folders):"
-        $lines += $inspection.Skipped | Select-Object -First 5
-        if ($inspection.Skipped.Count -gt 5) { $lines += 'See console for the full list.' }
-    } else { $lines += 'No record of skipped files is available.' }
+    if ($ProfilePath) {
+        $lines += @(Get-ComparisonLines)
+    } else {
+        $lines += 'Use -Check with -ProfilePath to compare your originals before erasing anything.'
+        if ($null -ne $inspection.Skipped) {
+            $lines += "Left out at initial backup ($($inspection.Skipped.Count) items or folders):"
+            $lines += $inspection.Skipped | Select-Object -First 5
+            if ($inspection.Skipped.Count -gt 5) { $lines += 'See console for the full list.' }
+        } else { $lines += 'No record of skipped files is available.' }
+    }
     $lines | Write-Host
     $issues | Select-Object -Skip 10 | Write-Host
-    $inspection.Skipped | Select-Object -Skip 5 | Write-Host
+    if (!$ProfilePath) { $inspection.Skipped | Select-Object -Skip 5 | Write-Host }
     if ($WhatIfPreference) { return }
+    $lines += $verdict
     if (!$ReportPath) {
         $ReportPath = [IO.Path]::Combine([IO.Path]::GetDirectoryName($checkedPath),"Backup-check-$([guid]::NewGuid().ToString('N')).txt")
     }
     $path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)
     $parent = Get-Root ([IO.Path]::GetDirectoryName($path))
     Assert-Name ([IO.Path]::GetFileName($path))
+    if ($original -and $parent.StartsWith($original,[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Save the report outside the original profile'
+    }
     if (!$isZip -and $parent.StartsWith(($checkedPath + $separator),[StringComparison]::OrdinalIgnoreCase)) {
         throw 'Save the report outside the backup'
     }

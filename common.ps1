@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $script:counts = @{ Copied=0; Planned=0; Skipped=0; Failed=0 }
 $script:skips = [Collections.Generic.List[string]]::new()
 $folders = 'Documents','Desktop','Pictures','Videos','Music','Downloads'
-$groups = $folders + @('SSH','Git','VSCode','Terminal','Browser','GameConfigs','Roaming')
+$groups = $folders + @('SSH','Git','VSCode','Terminal','Browser','GameConfigs','Roaming','Additional')
 $separator = [IO.Path]::DirectorySeparatorChar
 
 function Report($kind, $reason) {
@@ -150,4 +150,21 @@ function Test-Sensitive($relative) {
     $dotfiles = '^\.(gitconfig|bashrc|zshrc|bash_profile|profile)$'
     $names = '(^|/)(\.(ssh|aws|kube|docker|gnupg|azure|git-credentials|npmrc|yarnrc|env(\..*)?)|id_(rsa|dsa|ecdsa|ed25519).*|[^/]*(password|credential|secret|token)[^/]*|[^/]+\.(pem|key|pfx|p12|kdbx|ppk))(/|$)'
     $relative -match $stores -or $relative -match $dotfiles -or $relative -match $names
+}
+
+# Bind a pre-wipe comparison to its source without putting the absolute path in the manifest.
+function Get-ProfileId([string]$root) {
+    if ($IsWindows) { $root = $root.ToUpperInvariant() }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root))).Replace('-','') }
+    finally { $sha.Dispose() }
+}
+
+function Test-SelectedFile($relative, $excludeDownloads) {
+    $group = Get-Group $relative
+    if (!$group -or ($excludeDownloads -and $group -eq 'Downloads')) { return $false }
+    if ($group -eq 'GameConfigs' -and $relative -like 'AppData/*') {
+        return $relative -match '\.(cfg|ini|json|xml)$'
+    }
+    return $true
 }
