@@ -77,6 +77,7 @@ try {
     $snapshot = Get-Snapshot 'R:\good'
     . "$PSScriptRoot/WindowsProfile.ps1"
     Test-ProfileCoverage
+    Test-BatchFailure
     Invoke-TestCommand restore @('-Check','-BackupPath',"$snapshot.zip",'-ProfilePath',$src,'-ReportPath',"$work\zip-check.txt")
     Require ([IO.File]::ReadAllText("$work\zip-check.txt") -match '(?m)^SAFE TO WIPE') 'Original long and hidden filenames verified against the ZIP'
     $longFile = @($files.Keys | Where-Object { $_.Length -gt 260 })[0]

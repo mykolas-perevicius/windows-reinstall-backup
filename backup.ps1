@@ -32,7 +32,7 @@ $appParents = @(
 
 function Flush-SmallFiles {
     if (!$pending.Count) { return }
-    [ProfileTransfer]::SaveBatch($pending.ToArray())
+    [ProfileTransfer]::SaveBatch($pending.ToArray(),$profileRoot)
     for ($i=0; $i -lt $pending.Count; $i++) {
         $job = $pending[$i]
         $record = $records[$i]
@@ -40,6 +40,7 @@ function Flush-SmallFiles {
             Report Failed "$($record.Path) - $($job.Error)"
         } else {
             $record.SHA256 = $job.Digest
+            if ($IsWindows) { $record.WindowsFlags = $job.Flags }
             Report Copied $record.Path
         }
     }
@@ -47,7 +48,7 @@ function Flush-SmallFiles {
     $records.Clear()
 }
 
-function Add-Entry($relative, $bulk=$false) {
+function Add-Entry($relative, $leaf=$null) {
     try {
         $group = Get-Group $relative
         if (!$group -and $relative -notin $appParents -and
@@ -63,13 +64,23 @@ function Add-Entry($relative, $bulk=$false) {
             Report Skipped "$relative potentially sensitive"
             return
         }
-        $source = Resolve-Entry $profileRoot $relative
-        $attributes = Get-Attributes $source
-        if ($null -eq $attributes) { throw "Source disappeared at $relative" }
-        if ($IsWindows -and [ProfileStreamCheck]::HasNamedStreams($source)) {
-            throw 'Additional NTFS data streams cannot be saved. Preserve this item separately.'
+        # FileInfo from directory enumeration already carries size and flags.
+        # Workers check the live path and stream before opening the new destination.
+        $bulk = $leaf -is [IO.FileInfo] -and !([int]$leaf.Attributes -band 0x445600) -and $leaf.Length -le 1MB
+        if ($bulk) {
+            Assert-Name $leaf.Name
+            $source = $leaf.FullName
+            $attributes = $leaf.Attributes
+            $directory = $false
+        } else {
+            $source = Resolve-Entry $profileRoot $relative
+            $attributes = Get-Attributes $source
+            if ($null -eq $attributes) { throw "Source disappeared at $relative" }
+            if ($IsWindows -and [ProfileStreamCheck]::HasNamedStreams($source)) {
+                throw 'Additional NTFS data streams cannot be saved. Preserve this item separately.'
+            }
+            $directory = [bool]($attributes -band 16)
         }
-        $directory = [bool]($attributes -band 16)
         if ($relative -in $folders -and !$directory) { throw "Expected folder at $relative" }
         if (!$group -and !$directory) { throw "Expected directory at $relative" }
         if (!$directory -and $group -eq 'GameConfigs' -and !(Test-SelectedFile $relative $ExcludeDownloads)) {
@@ -83,7 +94,7 @@ function Add-Entry($relative, $bulk=$false) {
             if (!$directory) {
                 $script:fileCount++
                 if ($IsWindows) { $entry.WindowsFlags = [int]$attributes -band 3 }
-                $entry.Size = [IO.FileInfo]::new($source).Length
+                $entry.Size = if ($bulk) { $leaf.Length } else { [IO.FileInfo]::new($source).Length }
                 $script:logicalBytes += $entry.Size
                 if ($WhatIfPreference -and !$Estimate) { $entry.SHA256 = Get-Digest $source }
             }
@@ -91,7 +102,7 @@ function Add-Entry($relative, $bulk=$false) {
                 Report Planned "back up $relative ($($entry.Size) bytes)"
             } elseif ($directory) {
                 [void][IO.Directory]::CreateDirectory($dest)
-            } elseif ($bulk -and $entry.Size -le 1MB -and !($attributes -band [IO.FileAttributes]::SparseFile)) {
+            } elseif ($bulk) {
                 $pending.Add([ProfileTransfer+Job]@{ Source=$source; Destination=$dest; Length=$entry.Size })
                 $records.Add($entry)
                 if ($pending.Count -ge 32) { Flush-SmallFiles }
@@ -103,7 +114,7 @@ function Add-Entry($relative, $bulk=$false) {
             $script:itemCount++
         }
         if ($directory) {
-            $children = [IO.Directory]::GetFileSystemEntries($source)
+            $children = [IO.DirectoryInfo]::new($source).GetFileSystemInfos()
             $batchFiles = $group -and !$WhatIfPreference -and $children.Count -ge 64
             if ($batchFiles) {
                 if (!('ProfileTransfer' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
@@ -111,7 +122,8 @@ function Add-Entry($relative, $bulk=$false) {
                 $records = [Collections.Generic.List[object]]::new()
             }
             foreach ($child in $children) {
-                Add-Entry "$relative/$([IO.Path]::GetFileName($child))" $batchFiles
+                if ($batchFiles) { Add-Entry "$relative/$($child.Name)" $child }
+                else { Add-Entry "$relative/$($child.Name)" }
             }
             if ($batchFiles) { Flush-SmallFiles }
         }

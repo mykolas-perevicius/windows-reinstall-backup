@@ -47,28 +47,38 @@ public static class ProfileTransfer {
     }
 
     // Bounded workers for small files going into a brand-new snapshot only.
-    // Keep the ordinary flush, no-replace rename and independent readback.
+    // CreateNew cannot replace an existing file. A failed or interrupted batch
+    // leaves the entire new snapshot unsealed. Restore and top-up still stage files.
     public sealed class Job {
         public string Source, Destination, Digest, Error;
         public long Length;
+        public int Flags;
     }
-    public static void SaveBatch(Job[] jobs) {
-        var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 };
+    public static void SaveBatch(Job[] jobs, string root) {
+        // Each batch consists of siblings. Recheck ancestors just before dispatch.
+        var parent = new FileInfo(jobs[0].Source).Directory;
+        while (parent != null && parent.FullName.Length >= root.Length) {
+            if (((int)File.GetAttributes(parent.FullName) & 0x445400) != 0)
+                throw new IOException("Unsafe source ancestor: " + parent.FullName);
+            parent = parent.Parent;
+        }
+        var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 8 };
         System.Threading.Tasks.Parallel.ForEach(jobs, options, job => {
             try {
-                var temp = Path.Combine(Path.GetDirectoryName(job.Destination),Path.GetRandomFileName());
                 var attributes = File.GetAttributes(job.Source);
                 if (((int)attributes & 0x445400) != 0)
                     throw new IOException("Source changed to a link, encrypted or offline file");
+                job.Flags = (int)attributes & 3;
                 using (var input = File.OpenRead(job.Source)) {
                     if (input.Length != job.Length) throw new IOException("Source size changed");
-                    using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                    if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && ProfileStreamCheck.HasNamedStreams(job.Source))
+                        throw new IOException("Additional NTFS data streams cannot be saved");
+                    using (var output = new FileStream(job.Destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
                         job.Digest = Copy(input, output, false);
                         output.Flush(true);
                     }
-                    File.SetLastWriteTimeUtc(temp, File.GetLastWriteTimeUtc(job.Source));
+                    File.SetLastWriteTimeUtc(job.Destination, File.GetLastWriteTimeUtc(job.Source));
                 }
-                File.Move(temp, job.Destination);
                 using (var check = File.OpenRead(job.Destination))
                 using (var sha = SHA256.Create()) {
                     if (check.Length != job.Length ||
@@ -82,7 +92,7 @@ public static class ProfileTransfer {
     static readonly byte[] zeros = new byte[65536];
     public static string Copy(Stream input, FileStream output, bool sparse) {
         if (sparse) MarkSparse(output);
-        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(input.CanSeek && input.Length < 65536 ? 65536 : 1048576);
+        byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(input.CanSeek && input.Length < 65536 ? Math.Max(1024,(int)input.Length) : 1048576);
         try {
             using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
                 int n;

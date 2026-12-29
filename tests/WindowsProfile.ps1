@@ -103,3 +103,18 @@ function Test-ProfileCoverage {
     Require ((Get-FileHash -LiteralPath "$copy\manifest.json").Hash -eq $before) 'Failed staging preserved the manifest'
     Invoke-TestCommand restore @('-Check','-BackupPath',$copy)
 }
+
+function Test-BatchFailure {
+    $sample = "$work\batch\Documents"
+    [void][IO.Directory]::CreateDirectory($sample)
+    [void][IO.Directory]::CreateDirectory('R:\batch')
+    foreach ($n in 1..96) { [IO.File]::WriteAllText("$sample\$n.bin","fixture-$n") }
+    [IO.File]::WriteAllText("$sample\21.bin:extra",'separate data')
+    $handle = [IO.File]::Open("$sample\44.bin",'Open','ReadWrite','None')
+    try {
+        $log = & "$repo\backup.ps1" -ProfilePath "$work\batch" -DestinationPath R:\batch -Yes -Quiet 6>&1 3>&1
+        Require ($LASTEXITCODE -eq 1 -and "$log" -match '21.bin.*streams' -and "$log" -match 'Failed - Documents/44.bin') 'Batch reports both a named stream and a locked file'
+    } finally { $handle.Dispose() }
+    $failed = Get-Snapshot 'R:\batch'
+    Require (![IO.File]::Exists("$failed\manifest.json.sha256")) 'Partial batch cannot be restored as complete'
+}
