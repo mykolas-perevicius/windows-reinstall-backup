@@ -124,6 +124,8 @@ try {
             Assert-Separate $original ($checkedPath + $separator)
             if ($IsWindows) {
                 Initialize-StreamCheck
+                [TreeGuard]::PrepareDirectories($original)
+                if (!$isZip) { [TreeGuard]::PrepareDirectories($checkedPath) }
                 $sourceGuard = [TreeGuard]::new($original,$false)
             }
         }

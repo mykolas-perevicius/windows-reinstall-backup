@@ -147,7 +147,10 @@ function Invoke-ProfileCheck {
                     $script:backupGuard.Dispose()
                 }
                 Publish-TopUp $eligible
-                if ($IsWindows) { $script:backupGuard = [TreeGuard]::new($checkedPath,$false) }
+                if ($IsWindows) {
+                    [TreeGuard]::PrepareDirectories($checkedPath)
+                    $script:backupGuard = [TreeGuard]::new($checkedPath,$false)
+                }
                 $entries = @(Read-Inventory)
                 $before = Compare-Profile
             }

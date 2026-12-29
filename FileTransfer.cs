@@ -132,6 +132,21 @@ public sealed class TreeGuard : IDisposable {
     public bool Reliable {
         get { return !invalid && parent.EnableRaisingEvents && (tree == null || tree.EnableRaisingEvents); }
     }
+    // NTFS may deliver deferred directory metadata updates on the first
+    // enumeration after a write. Settle them before the verification starts.
+    // This never supplies evidence to the comparison. It reads no file data.
+    public static void PrepareDirectories(string root) {
+        var pending = new System.Collections.Generic.Stack<string>();
+        pending.Push(root);
+        while (pending.Count != 0) {
+            var dir = pending.Pop();
+            try {
+                if (((int)File.GetAttributes(dir) & 0x445400) != 0) continue;
+                foreach (var child in Directory.EnumerateDirectories(dir)) pending.Push(child);
+            } catch (IOException) { /* Actual verification must independently visit each item. */ }
+              catch (UnauthorizedAccessException) { }
+        }
+    }
     public TreeGuard(string path, bool singleFile) {
         string root = path.TrimEnd(Path.DirectorySeparatorChar);
         try {
