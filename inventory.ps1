@@ -152,8 +152,10 @@ function Write-CheckReport {
     $lines | Write-Host
     $issues | Select-Object -Skip 10 | Write-Host
     if (!$ProfilePath) { $inspection.Skipped | Select-Object -Skip 5 | Write-Host }
-    if ($WhatIfPreference) { return }
-    $lines += $verdict
+    if ($WhatIfPreference) {
+        $script:verdict = Get-WipeVerdict
+        return
+    }
     if (!$ReportPath) {
         $ReportPath = [IO.Path]::Combine([IO.Path]::GetDirectoryName($checkedPath),"Backup-check-$([guid]::NewGuid().ToString('N')).txt")
     }
@@ -170,6 +172,18 @@ function Write-CheckReport {
     try {
         $text = [Text.Encoding]::UTF8.GetBytes(($lines -join [Environment]::NewLine))
         $file.Write($text,0,$text.Length)
+        $file.Flush($true)
+        # Keep both guards active through report preparation. No positive line
+        # is written until the final disk and notification checks have passed.
+        $script:verdict = $unsafe
+        try { $script:verdict = Get-WipeVerdict }
+        catch {
+            Write-Host "Clearance refused - $_"
+            $note = [Text.Encoding]::UTF8.GetBytes([Environment]::NewLine + "Clearance refused - $_")
+            $file.Write($note,0,$note.Length)
+        }
+        $end = [Text.Encoding]::UTF8.GetBytes([Environment]::NewLine + $script:verdict)
+        $file.Write($end,0,$end.Length)
         $file.Flush($true)
     } finally { $file.Dispose() }
     Write-Host "Report saved to $path"

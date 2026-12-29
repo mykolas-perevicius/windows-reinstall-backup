@@ -69,7 +69,9 @@ Describe 'Profile copy' {
         $hash = (Get-FileHash $zip).Hash
         $options = @('-Check','-BackupPath',$zip,'-ProfilePath',$src)
         $r = Run-Script restore $options
-        $r.Text.Trim() | Should -Match '(?m)^SAFE TO WIPE.*\z'
+        $r.Text.Trim() | Should -Match '(?m)^NOT SAFE TO WIPE.*\z'
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'Only Windows'
         [IO.File]::WriteAllText("$src/Documents/late",'added')
         $r = Run-Script restore ($options + @('-AddMissing','-Yes'))
         $r.Code | Should -Be 1
@@ -90,7 +92,9 @@ Describe 'Profile copy' {
         (Run-Script restore ($options + '-IncludeSkipped')).Code | Should -Be 1
         [IO.File]::Exists("$snapshot/Files/Documents/.env") | Should -BeFalse
         $r = Run-Script restore ($options + '-IncludeSensitive')
-        $r.Code | Should -Be 0 -Because $r.Text
+        $r.Code | Should -Be 1
+        $r.Text | Should -Match 'Only Windows'
+        $r.Text | Should -Match 'Missing or different files: 0'
         (Restore).Code | Should -Be 0
         [IO.File]::ReadAllText("$target/other") | Should -Be sample
         [IO.File]::ReadAllText("$target/Downloads/test") | Should -Be demo

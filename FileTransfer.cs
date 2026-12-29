@@ -19,33 +19,6 @@ public static class ProfileTransfer {
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    public static bool IsPrefix(string partial, string source) {
-        return IsPrefixOfStream(partial, File.OpenRead(source));
-    }
-
-    public static bool IsPrefix(string partial, System.IO.Compression.ZipArchiveEntry entry) {
-        return IsPrefixOfStream(partial, entry.Open());
-    }
-
-    static bool IsPrefixOfStream(string partial, Stream input) {
-        using (var right = input)
-        using (var left = File.OpenRead(partial)) {
-            var a = new byte[65536];
-            var b = new byte[a.Length];
-            int n;
-            while ((n = left.Read(a, 0, a.Length)) > 0) {
-                int read = 0;
-                while (read < n) {
-                    int more = right.Read(b, read, n - read);
-                    if (more == 0) return false;
-                    read += more;
-                }
-                if (!a.AsSpan(0, n).SequenceEqual(b.AsSpan(0, n))) return false;
-            }
-            return true;
-        }
-    }
-
     // Bounded workers for small files going into a brand-new snapshot only.
     // CreateNew cannot replace an existing file. A failed or interrupted batch
     // leaves the entire new snapshot unsealed. Restore and top-up still stage files.
@@ -146,5 +119,132 @@ public static class ProfileStreamCheck {
             if (error != 38) throw new Win32Exception(error); // ERROR_HANDLE_EOF
             return false;
         } finally { FindClose(handle); }
+    }
+}
+
+// Keep the notification handlers on .NET threads, independent of PowerShell's
+// event queue. A dropped notification, an error or any change latches failure.
+public sealed class TreeGuard : IDisposable {
+    readonly FileSystemWatcher tree;
+    readonly FileSystemWatcher parent;
+    volatile bool invalid;
+    public bool Reliable {
+        get { return !invalid && parent.EnableRaisingEvents && (tree == null || tree.EnableRaisingEvents); }
+    }
+    public TreeGuard(string path, bool singleFile) {
+        string root = path.TrimEnd(Path.DirectorySeparatorChar);
+        try {
+            parent = new FileSystemWatcher(Path.GetDirectoryName(root), Path.GetFileName(root));
+            var names = NotifyFilters.DirectoryName | NotifyFilters.FileName;
+            var all = names | NotifyFilters.Attributes | NotifyFilters.LastWrite |
+                NotifyFilters.Size | NotifyFilters.CreationTime | NotifyFilters.Security;
+            Start(parent, singleFile ? all : names);
+            if (!singleFile) {
+                tree = new FileSystemWatcher(root);
+                tree.IncludeSubdirectories = true;
+                Start(tree, all);
+            }
+        } catch { Dispose(); throw; }
+    }
+    void Start(FileSystemWatcher watcher, NotifyFilters filters) {
+        watcher.NotifyFilter = filters;
+        watcher.Created += Changed;
+        watcher.Deleted += Changed;
+        watcher.Renamed += Changed;
+        watcher.Changed += Changed;
+        watcher.Error += (sender, e) => invalid = true;
+        watcher.EnableRaisingEvents = true;
+    }
+    void Changed(object sender, FileSystemEventArgs e) { invalid = true; }
+    public void Dispose() {
+        invalid = true;
+        if (tree != null) tree.Dispose();
+        if (parent != null) parent.Dispose();
+    }
+}
+
+// One process-local journal per restore. It contains a destination hash and
+// Windows file identity only. No saved paths or file contents. A killed process
+// leaves its last record available for the next invocation in the same account.
+public sealed class RestoreJournal : IDisposable {
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInfoByHandle {
+        public uint Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh,
+            WrittenLow, WrittenHigh, Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoByHandle info);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint attributes, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, ref byte delete, uint size);
+
+    readonly string journal = Path.Combine(Path.GetTempPath(), "Restore-" + Guid.NewGuid().ToString("N") + ".journal");
+    readonly FileStream log;
+    string current;
+    public RestoreJournal() {
+        log = new FileStream(journal, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+    }
+    static string Record(string key, SafeFileHandle file) {
+        FileInfoByHandle info;
+        if (!GetFileInformationByHandle(file, out info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (info.Links != 1 || (info.Attributes & 0x445410) != 0 ||
+            (info.IndexLow | info.IndexHigh) == 0) throw new IOException("Unverifiable temporary file identity");
+        return String.Format("{0}|{1:X8}|{2:X8}{3:X8}|{4:X8}{5:X8}",key,info.Volume,
+            info.IndexHigh,info.IndexLow,info.CreatedHigh,info.CreatedLow);
+    }
+    public void Track(string key, FileStream file) {
+        current = Record(key,file.SafeFileHandle);
+        var bytes = System.Text.Encoding.ASCII.GetBytes(current);
+        log.Position = 0;
+        log.Write(bytes,0,bytes.Length);
+        log.Flush();
+    }
+    // Never delete by pathname after checking ownership. Hold the same exclusive
+    // handle for the identity check and the kernel's delete-on-close operation.
+    public bool Discard(string key, string path, bool priorRun, object source) {
+        using (var file = CreateFileW(@"\\?\" + path, 0x80010080, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+            if (file.IsInvalid) return false;
+            string expected = Record(key,file);
+            bool owned = !priorRun && current == expected;
+            if (priorRun) {
+                foreach (string candidate in Directory.EnumerateFiles(Path.GetTempPath(),"Restore-*.journal")) {
+                    try {
+                        var metadata = new FileInfo(candidate);
+                        if (metadata.Length != expected.Length || (metadata.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        if (File.ReadAllText(candidate) == expected) { owned = true; break; }
+                    } catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            if (!owned || ProfileStreamCheck.HasNamedStreams(path)) return false;
+            using (var bytes = new FileStream(file, FileAccess.Read)) {
+                // Even an owned scratch file may have been edited after the crash.
+                if (priorRun) {
+                    var zip = source as System.IO.Compression.ZipArchiveEntry;
+                    using (Stream input = zip != null ? zip.Open() : File.OpenRead((string)source)) {
+                        var a = new byte[65536];
+                        var b = new byte[a.Length];
+                        int n;
+                        while ((n = bytes.Read(a, 0, a.Length)) > 0) {
+                            int read = 0;
+                            while (read < n) {
+                                int more = input.Read(b, read, n - read);
+                                if (more == 0) return false;
+                                read += more;
+                            }
+                            if (!a.AsSpan(0, n).SequenceEqual(b.AsSpan(0, n))) return false;
+                        }
+                    }
+                }
+                byte delete = 1;
+                return SetFileInformationByHandle(file,4,ref delete,1);
+            }
+        }
+    }
+    public void Dispose() {
+        log.Dispose();
+        File.Delete(journal);
     }
 }

@@ -25,7 +25,9 @@ if ($PSVersionTable.PSVersion.Major -lt 7) {
 . "$PSScriptRoot/inventory.ps1"
 . "$PSScriptRoot/profile.ps1"
 . "$PSScriptRoot/recovery.ps1"
+$script:restoreJournal = $null
 $original = $null
+$sourceGuard = $backupGuard = $null
 $entries = @()
 $unsafe = 'NOT SAFE TO WIPE - keep the originals.'
 if ($AddMissing) { $Check = $true }
@@ -117,6 +119,14 @@ try {
     if (!$checkedPath -or $checkedPath -match '^[a-z]:$') { throw 'Choose a backup folder or ZIP, not a drive root' }
     $isZip = [IO.File]::Exists($checkedPath) -and $checkedPath.EndsWith('.zip',[StringComparison]::OrdinalIgnoreCase)
     try {
+        if ($Check -and $ProfilePath) {
+            $original = Get-Root $ProfilePath
+            Assert-Separate $original ($checkedPath + $separator)
+            if ($IsWindows) {
+                Initialize-StreamCheck
+                $sourceGuard = [TreeGuard]::new($original,$false)
+            }
+        }
         if ($isZip) {
             if (!$Check -and !$Guided) { throw 'Extract the ZIP to an empty folder before restoring' }
             [void](Get-Root ([IO.Path]::GetDirectoryName($checkedPath)))
@@ -127,6 +137,7 @@ try {
             $payload = Resolve-Entry $backup 'Files'
             Repair-InterruptedUpdate
         }
+        if ($sourceGuard) { $backupGuard = [TreeGuard]::new($checkedPath,$isZip) }
         $entries = @(Read-Inventory)
     } catch [IO.InvalidDataException] {
         $issues.Add('The ZIP is damaged or cannot be opened. Try the original backup folder.')
@@ -135,14 +146,10 @@ try {
     if ($Check) {
         if ($ProfilePath) {
             try {
-                $original = Get-Root $ProfilePath
-                Watch-ProfileCheck
+                Invoke-ProfileCheck
             } catch { $warnings.Add("Comparison or top-up failed. $_") }
         }
         $verdict = $unsafe
-        if ($comparison.Complete -and !$misses.Count -and !$warnings.Count -and !$issues.Count) {
-            $verdict = 'SAFE TO WIPE this profile only if it stays unchanged and the backup disk is kept.'
-        }
         Write-CheckReport
         Write-Host $verdict
         if ($issues.Count -or ($ProfilePath -and $verdict -eq $unsafe)) { exit 1 }
@@ -184,6 +191,9 @@ try {
     Report Failed "$_"
     if ($Check) { Write-Host $unsafe; exit 1 }
 } finally {
+    if ($script:restoreJournal) { $script:restoreJournal.Dispose() }
+    if ($sourceGuard) { $sourceGuard.Dispose() }
+    if ($backupGuard) { $backupGuard.Dispose() }
     if ($Guided -and $archive) { $archive.Dispose() }
 }
 if ($Guided) {

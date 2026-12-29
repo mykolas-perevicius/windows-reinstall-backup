@@ -119,14 +119,17 @@ function Copy-Verified($source, $dest, $entry, $previous, [switch]$Restoring) {
         # Identify this file's scratch copy even after an uncatchable process exit.
         $key = Get-ProfileId "$dest|$($entry.SHA256)"
         $temp = [IO.Path]::Combine($parent,".reinstall-$key.partial")
-        if ([IO.File]::Exists($temp)) {
-            $attr = Get-Attributes $temp
-            Assert-Local $attr $temp
+        if ($IsWindows -and !$script:restoreJournal) {
             if (!('ProfileTransfer' -as [type])) { Add-Type -Path "$PSScriptRoot/FileTransfer.cs" }
-            if (![ProfileTransfer]::IsPrefix($temp,$source)) { throw "Unrecognized temporary file. Keep $temp" }
-            Write-Host "Discarding verified incomplete restore copy $temp"
-            if ($attr -band 1) { [IO.File]::SetAttributes($temp,'Normal') }
-            [IO.File]::Delete($temp)
+            $script:restoreJournal = [RestoreJournal]::new()
+        }
+        if ([IO.File]::Exists($temp)) {
+            if ($IsWindows -and $script:restoreJournal.Discard($key,$temp,$true,$source)) {
+                Write-Host "Removed interrupted copy verified by the restore journal: $temp"
+            } else {
+                Write-Host "Preserving unowned or changed file $temp. Using a new temporary name."
+                $temp = [IO.Path]::Combine($parent,[IO.Path]::GetRandomFileName())
+            }
         }
     } else {
         $temp = [IO.Path]::Combine($parent,[IO.Path]::GetRandomFileName())
@@ -134,6 +137,7 @@ function Copy-Verified($source, $dest, $entry, $previous, [switch]$Restoring) {
     $output = [IO.File]::Open($temp,'CreateNew','Write','None')
     try {
         try {
+            if ($Restoring -and $IsWindows) { $script:restoreJournal.Track($key,$output) }
             $digest = Write-Stream $source $output
         } finally { $output.Dispose() }
         if (!$entry.SHA256) {
@@ -164,8 +168,10 @@ function Copy-Verified($source, $dest, $entry, $previous, [switch]$Restoring) {
         Assert-Content $dest $entry
     } finally {
         if ([IO.File]::Exists($temp)) {
-            if ($Restoring -and $IsWindows) { [IO.File]::SetAttributes($temp,'Normal') }
-            [IO.File]::Delete($temp)
+            if (!$Restoring) { [IO.File]::Delete($temp) }
+            elseif (!$IsWindows -or !$script:restoreJournal.Discard($key,$temp,$false,$source)) {
+                Write-Host "Preserving unverified temporary file $temp"
+            }
         }
     }
 }
