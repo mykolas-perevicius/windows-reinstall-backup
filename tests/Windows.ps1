@@ -106,6 +106,7 @@ try {
     [IO.File]::SetLastWriteTimeUtc($edit,[datetime]::UtcNow.AddHours(1))
     foreach ($answer in 'n','y') {
         $output = $answer | & pwsh -NoProfile -File "$repo\restore.ps1" -BackupPath $snapshot -ProfilePath $src -Yes
+        $output | Write-Host
         Require ($LASTEXITCODE -eq 0 -and "$output" -match 'newer') "Prompt for newer file with answer $answer"
         if ($answer -eq 'n') {
             Require ([IO.File]::ReadAllText($edit) -eq 'new work') 'Declining keeps the newer bytes'
@@ -174,6 +175,7 @@ try {
     try { $filler.SetLength([IO.DriveInfo]::new('R').AvailableFreeSpace - 4MB) } finally { $filler.Dispose() }
     try {
         $output = 'y' | & pwsh -NoProfile -File "$repo\restore.ps1" -BackupPath $limited -ProfilePath R:\trial -Yes
+        $output | Write-Host
         Require ($LASTEXITCODE -eq 1 -and "$output" -match 'Failed - Documents/medium.bin.*space') 'Real disk-full error on restore'
         Require ([IO.File]::ReadAllText($existing) -eq 'keep this') 'Full disk leaves the previous file intact'
         Require ([IO.Directory]::GetFiles('R:\trial\Documents').Count -eq 2) 'No partial file left alongside the two documents'
