@@ -26,7 +26,25 @@ public static class ProfileTransfer {
         public string Source, Destination, Digest, Error;
         public long Length;
         public int Flags;
+        public Job(string source, string destination, long length) {
+            Source = source;
+            Destination = destination;
+            Length = length;
+        }
     }
+
+    // Use the existing handles instead of reopening both paths for timestamps.
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileTime(SafeFileHandle file, IntPtr created, IntPtr accessed, out long written);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileTime(SafeFileHandle file, IntPtr created, IntPtr accessed, ref long written);
+    static void CopyWriteTime(FileStream input, FileStream output) {
+        long written;
+        if (!GetFileTime(input.SafeFileHandle, IntPtr.Zero, IntPtr.Zero, out written) ||
+            !SetFileTime(output.SafeFileHandle, IntPtr.Zero, IntPtr.Zero, ref written))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
     public static void SaveBatch(Job[] jobs, string root) {
         // Each batch consists of siblings. Recheck ancestors just before dispatch.
         var parent = new FileInfo(jobs[0].Source).Directory;
@@ -35,7 +53,7 @@ public static class ProfileTransfer {
                 throw new IOException("Unsafe source ancestor: " + parent.FullName);
             parent = parent.Parent;
         }
-        var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 8 };
+        var options = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 2 };
         System.Threading.Tasks.Parallel.ForEach(jobs, options, job => {
             try {
                 var attributes = File.GetAttributes(job.Source);
@@ -44,13 +62,15 @@ public static class ProfileTransfer {
                 job.Flags = (int)attributes & 3;
                 using (var input = File.OpenRead(job.Source)) {
                     if (input.Length != job.Length) throw new IOException("Source size changed");
-                    if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && ProfileStreamCheck.HasNamedStreams(job.Source))
+                    bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+                    if (windows && ProfileStreamCheck.HasNamedStreams(job.Source))
                         throw new IOException("Additional NTFS data streams cannot be saved");
                     using (var output = new FileStream(job.Destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
                         job.Digest = Copy(input, output, false);
                         output.Flush(true);
+                        if (windows) CopyWriteTime(input, output);
                     }
-                    File.SetLastWriteTimeUtc(job.Destination, File.GetLastWriteTimeUtc(job.Source));
+                    if (!windows) File.SetLastWriteTimeUtc(job.Destination, File.GetLastWriteTimeUtc(job.Source));
                 }
                 using (var check = File.OpenRead(job.Destination))
                 using (var sha = SHA256.Create()) {

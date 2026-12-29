@@ -74,6 +74,9 @@ Write-Host "MEASURE $Suite count=$count logicalBytes=$logical allocatedPayloadBy
 # Repeat the previous branch writer on the same already-read input and disk.
 # This includes its startup, flush, verification and manifest time, just like backup.
 if ($Suite -eq 'Small') {
+    foreach ($item in '0\0.bin','50\250.bin','99\499.bin') {
+        Require ([IO.File]::GetLastWriteTimeUtc("$docs\$item") -eq [IO.File]::GetLastWriteTimeUtc("$trial\Documents\$item")) "Batch timestamp matches for $item"
+    }
     $oldWriter = "$work\round4"
     git -C $repo archive --format=zip -o "$oldWriter.zip" b229fe2
     if ($LASTEXITCODE) { throw 'Cannot obtain the round 4 baseline' }

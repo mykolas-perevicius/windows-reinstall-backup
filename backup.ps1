@@ -103,9 +103,9 @@ function Add-Entry($relative, $leaf=$null) {
             } elseif ($directory) {
                 [void][IO.Directory]::CreateDirectory($dest)
             } elseif ($bulk) {
-                $pending.Add([ProfileTransfer+Job]@{ Source=$source; Destination=$dest; Length=$entry.Size })
+                $pending.Add([ProfileTransfer+Job]::new($source,$dest,$entry.Size))
                 $records.Add($entry)
-                if ($pending.Count -ge 32) { Flush-SmallFiles }
+                if ($pending.Count -ge 64) { Flush-SmallFiles }
             } else {
                 Copy-Verified $source $dest $entry $null
                 Report Copied $relative
