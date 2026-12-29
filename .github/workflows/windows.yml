@@ -23,5 +23,6 @@ jobs:
           }
           exit 0
       - name: PowerShell 7 on disposable NTFS
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./tests/Windows.ps1

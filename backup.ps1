@@ -10,6 +10,10 @@ param(
     [switch]$IncludeSensitive,
     [switch]$Yes
 )
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    Write-Host "This command requires PowerShell 7. Open pwsh instead of Windows PowerShell 5.1."
+    exit 1
+}
 . "$PSScriptRoot/common.ps1"
 
 # Walk only these parents to reach the selected application settings.

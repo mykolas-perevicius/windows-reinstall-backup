@@ -8,6 +8,10 @@ param(
     [string]$ProfilePath,
     [switch]$Yes
 )
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    Write-Host "This command requires PowerShell 7. Open pwsh instead of Windows PowerShell 5.1."
+    exit 1
+}
 . "$PSScriptRoot/common.ps1"
 
 function Assert-Inventory($directory, $prefix) {

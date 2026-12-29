@@ -74,6 +74,27 @@ try {
         $bytes = [IO.File]::ReadAllBytes("$src\$name")
         Require ([Linq.Enumerable]::SequenceEqual[byte]($bytes,$files[$name])) "Every byte of $name"
     }
+    $lock = [IO.File]::Open("$src\Pictures\tiny.bin",'Open','ReadWrite','None')
+    try {
+        $failed = Save-Sample 'R:\locked' 1
+        Require (![IO.File]::Exists("$failed\manifest.json.sha256")) 'Locked file prevents completion'
+    } finally { $lock.Dispose() }
+
+    $outside = [IO.Directory]::CreateDirectory("$work\outside")
+    [IO.File]::WriteAllText("$outside\sentinel",'untouched')
+    $link = "$src\Documents\junction"
+    [void](New-Item -ItemType Junction -Path $link -Target $outside.FullName)
+    try {
+        $failed = Save-Sample 'R:\junction' 1
+        Require (![IO.File]::Exists("$failed\Files\Documents\junction\sentinel")) 'Junction was not followed'
+    } finally { [IO.Directory]::Delete($link) }
+
+    # The file exceeds the entire 128 MiB test volume. Never fill a host drive.
+    $large = [IO.File]::Create("$src\Documents\big.bin")
+    try { $large.SetLength(135MB) } finally { $large.Dispose() }
+    Require ([IO.DriveInfo]::new('R').VolumeLabel -eq 'SampleOnly') 'Only fill the disposable volume'
+    $failed = Save-Sample 'R:\full' 1
+    Require (![IO.File]::Exists("$failed\manifest.json.sha256")) 'Insufficient space prevents completion'
 } finally {
     if ([IO.File]::Exists($disk)) {
         DiskPart-Script @("select vdisk file=`"$disk`"",'detach vdisk')
