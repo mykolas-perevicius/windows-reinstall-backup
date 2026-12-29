@@ -1,0 +1,24 @@
+name: Wipe clearance regressions
+on:
+  push:
+    branches: [codex/safe-restore, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  safety:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Refuse unsafe comparisons and preserve unrelated files
+        shell: pwsh
+        run: |
+          if ($IsWindows) { ./tests/Windows.ps1 -Suite Clearance }
+          else { ./tests/Clearance.ps1 }
