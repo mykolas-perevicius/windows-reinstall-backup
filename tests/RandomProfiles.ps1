@@ -22,16 +22,17 @@ function Test-GeneratedProfile([int]$seed) {
         [IO.File]::WriteAllBytes($path,$bytes)
         [IO.File]::SetLastWriteTimeUtc($path,[datetime]::UtcNow.AddDays($random.Next(2,3000)))
     }
-    $special = "$docs\pair"
+    $awkward = [IO.Directory]::CreateDirectory("$docs\edge").FullName
+    $special = "$awkward\pair"
     [IO.File]::WriteAllText($special,"original $seed")
     $kind = $seed % 10
     switch ($kind) {
-        0 { [void](New-Item -ItemType Junction -Path "$docs\loop" -Target $source) }
+        0 { [void](New-Item -ItemType Junction -Path "$awkward\loop" -Target $source) }
         1 { [IO.File]::WriteAllText("${special}:extra","second stream $seed") }
         2 { [IO.File]::WriteAllText("\\?\$special.",'other bytes') }
         3 { [IO.File]::WriteAllText("\\?\$special ",'other bytes') }
         4 {
-            $case = [IO.Directory]::CreateDirectory("$docs\case").FullName
+            $case = [IO.Directory]::CreateDirectory("$awkward\case").FullName
             & fsutil.exe file setCaseSensitiveInfo $case enable | Out-Null
             if ($LASTEXITCODE) { throw 'Cannot create the case-sensitive NTFS fixture' }
             [IO.File]::WriteAllText("$case\Name",'one')
@@ -39,24 +40,28 @@ function Test-GeneratedProfile([int]$seed) {
             if ([IO.Directory]::GetFiles($case).Count -ne 2) { throw 'Case pair was not created' }
         }
     }
-    if ($kind -in 2,3 -and [IO.Directory]::GetFiles($docs).Count -ne [math]::Floor($items/2)+2) {
+    if ($kind -in 2,3 -and [IO.Directory]::GetFiles($awkward).Count -ne 2) {
         throw 'Trailing character fixture was normalized'
     }
-    $log = & "$repo\backup.ps1" -ProfilePath $source -DestinationPath $driveFolder -Quiet -Yes 6>&1 3>&1
-    $saveCode = $LASTEXITCODE
-    $snapshot = Get-Snapshot $driveFolder
-    $check = & "$repo\restore.ps1" -Check -BackupPath $snapshot -ProfilePath $source 6>&1 3>&1
-    $checkCode = $LASTEXITCODE
-    $restore = & "$repo\restore.ps1" -BackupPath $snapshot -ProfilePath $dest -Quiet -Yes 6>&1 3>&1
-    $restoreCode = $LASTEXITCODE
-    if ($kind -lt 5) {
+    # Preserve the rejected fixtures as a unit outside the retry profile, so even
+    # a case-sensitive subtree or a trailing-space name never needs normalizing.
+    foreach ($attempt in 1,2) {
+        $log = & "$repo\backup.ps1" -ProfilePath $source -DestinationPath $driveFolder -Quiet -Yes 6>&1 3>&1
+        $saveCode = $LASTEXITCODE
+        $snapshot = Get-Snapshot $driveFolder
+        $check = & "$repo\restore.ps1" -Check -BackupPath $snapshot -ProfilePath $source 6>&1 3>&1
+        $checkCode = $LASTEXITCODE
+        $restore = & "$repo\restore.ps1" -BackupPath $snapshot -ProfilePath $dest -Quiet -Yes 6>&1 3>&1
+        $restoreCode = $LASTEXITCODE
+        if ($kind -ge 5 -or $attempt -eq 2) { break }
         if (!$saveCode -or !$checkCode -or !$restoreCode -or "$check" -notmatch 'NOT SAFE TO WIPE' -or
             [IO.Directory]::GetFileSystemEntries($dest).Count) {
             throw "Lossy success for kind $kind. Backup=$saveCode compare=$checkCode restore=$restoreCode"
         }
         if ($kind -eq 1 -and "$log" -notmatch 'Additional NTFS data streams') { throw 'Expected explicit stream warning' }
         if ([IO.File]::ReadAllText($special) -ne "original $seed") { throw 'Source changed' }
-        return
+        [IO.Directory]::Move($awkward,"$root\unsupported")
+        $driveFolder = [IO.Directory]::CreateDirectory("Q:\accepted-$seed").FullName
     }
     if ($saveCode -or $checkCode -or $restoreCode -or "$check" -notmatch 'SAFE TO WIPE this profile') {
         throw "Unexpected failure for kind $kind. $log $check $restore"

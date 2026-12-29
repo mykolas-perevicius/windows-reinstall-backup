@@ -72,7 +72,7 @@ function Add-Entry($relative, $bulk=$false) {
         $directory = [bool]($attributes -band 16)
         if ($relative -in $folders -and !$directory) { throw "Expected folder at $relative" }
         if (!$group -and !$directory) { throw "Expected directory at $relative" }
-        if (!$directory -and !(Test-SelectedFile $relative $ExcludeDownloads)) {
+        if (!$directory -and $group -eq 'GameConfigs' -and !(Test-SelectedFile $relative $ExcludeDownloads)) {
             Report Skipped "$relative outside game config types"
             return
         }

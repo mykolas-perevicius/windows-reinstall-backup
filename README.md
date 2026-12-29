@@ -1,12 +1,13 @@
 # Windows reinstall backup
 
-[Print the one-page checklist](reinstall-checklist.pdf). Keep the scripts and `FileTransfer.cs` together. From their folder, open PowerShell 7 on Windows and run the guide.
+[Print the one-page checklist](reinstall-checklist.pdf). Keep the scripts and `FileTransfer.cs` together. From their folder, open PowerShell 7 on Windows and run the appropriate guide.
 
 ```powershell
-.\start-here.ps1
+.\start-here.ps1       # Before reinstalling
+.\start-restore.ps1    # After reinstalling
 ```
 
-Paste the full user folder and an existing folder on a different disk. Check the sizes, drive labels and paths. Type **COPY** to proceed or **CANCEL** to stop. The guide backs up the selected files and checks the resulting folder against the entire profile. It never asks for passwords or keys. The space estimate uses logical sizes even for sparse files and includes a storage allowance. Free space can still change.
+For backup, paste the full user folder and an existing folder on a different disk. Check the sizes, drive labels and paths. Type **COPY** to proceed or **CANCEL** to stop. The guide backs up the selected files and checks the resulting folder against the entire profile. It never asks for passwords or keys. The space estimate uses logical sizes even for sparse files and includes a storage allowance. Free space can still change.
 
 Windows PowerShell 5.1 is unsupported. Close apps and pause sync. Check physical disks and drive letters in Disk Management. **Keep a second copy on a separate device and try restoring files before wiping anything.**
 
@@ -53,19 +54,30 @@ Process interruption tests cannot simulate power loss, media failure or corrupti
 
 ## Restore
 
+Create the new account and sign in once. Run `.\start-restore.ps1` from PowerShell 7. It searches ready drives, skips inaccessible locations and links, and verifies each backup before listing it. Scanning can take time. To narrow the search, use `.\start-restore.ps1 -SearchRoot 'F:\','G:\Archives'`.
+
+1. Choose a verified backup number. Check the date, location, logical size and computer label. The label is a short fingerprint of the computer name shown at backup time. It can repeat on similarly named machines. Older backups display **unknown**. A newer backup may belong to a different machine.
+2. Enter the new account's folder name under C:\Users or paste an existing full profile path. For a trial, choose an empty folder.
+3. Type **ALL** or part of a file or folder name. Search treats brackets and other punctuation literally.
+4. Choose a result by number. A number alone keeps differing files. To save their previous versions alongside them and replace only the conflicts shown for that choice, type the number followed by **REPLACE**. Type **CANCEL** at any question to stop.
+
+The guide reads back the selected destination files and checks folders again. A missing or different file means an incomplete restore and exit 1. Success covers only the selected inventory. Check any items left out at backup time separately. The guide can read a verified ZIP directly.
+
+For the original commands, extract ZIPs into an empty folder first.
+
 ```powershell
 .\restore.ps1 -BackupPath $copy -TargetUser NewUser -WhatIf
 .\restore.ps1 -BackupPath $copy -TargetUser NewUser -SelectiveRestore
 ```
 
-Create the target account first. For a trial, supply `-ProfilePath` with an existing empty folder instead of a user name. Without `-Check` or `-AddMissing`, this is the **destination**. Use `-SkipConfigs`, `-SkipUserFiles` or the menu. Identical files stay put. Replacing a different file requires an explicit **y** and saves a `.previous-<id>` file alongside it. `-Yes` skips the initial confirmation only. Exit 1 means inspect the failure. Earlier completed restores remain in place.
+For a trial, supply `-ProfilePath` with an existing empty folder instead of a user name. Without `-Check` or `-AddMissing`, this is the **destination**. Use `-SkipConfigs`, `-SkipUserFiles` or the menu. Identical files stay put. Replacing a different file requires an explicit **y** and saves a `.previous-<id>` file alongside it. `-Yes` skips the initial confirmation only. Exit 1 means inspect the failure. Earlier completed restores remain in place.
 
-Backup and restore prompt for missing arguments. Backup defaults to C: as source and also accepts `-ProfilePath` and an existing `-DestinationPath` on another drive. Restore defaults to C:\Users. Extract ZIPs into an empty folder before restoring. Recover older backups without manifests manually into a separate empty folder.
+Backup and restore prompt for missing arguments. Backup defaults to C: as source and also accepts `-ProfilePath` and an existing `-DestinationPath` on another drive. Restore defaults to C:\Users. Recover older backups without manifests manually into a separate empty folder.
 
 ## Scope and privacy
 
 Default coverage includes Documents, Desktop, Pictures, Videos, Music, Downloads and selected developer, browser, game and app settings. **Use private encrypted storage.** The folder, reports, previous versions and ZIP are unencrypted. Common key and password filenames, SSH, AWS, Docker, Kubernetes, Firefox profiles and several app stores are excluded by default.
 
-Each run creates a fresh folder with `Files` and `manifest.json`. SHA-256 and byte counts detect corruption. Trust only your own backups because someone can rewrite both the inventory and its checksum. Copies preserve file contents, modification times and Windows hidden/read-only file flags. There is no live snapshot, ACL, alternate stream or hard-link preservation. Check cloud sync and recovery keys separately.
+Each run creates a fresh folder with `Files` and `manifest.json`. SHA-256 and byte counts detect corruption. Trust only your own backups because someone can rewrite both the inventory and its checksum. Copies preserve file contents, modification times and Windows hidden/read-only file flags. Named NTFS streams, junctions, ambiguous Windows names and offline files can block completion. Secure these separately. There is no live snapshot, ACL or hard-link preservation. Check cloud sync and recovery keys separately.
 
-Run `Invoke-Pester ./tests -CI` with Git history, PowerShell 7 and Pester 5 on Linux. Windows Actions uses invented profiles and disposable NTFS virtual disks. The interruption jobs pause test copies at specific operations and kill the child process. Unmodified scripts perform recovery. The Small and Sparse jobs log timings, logical size and NTFS file allocation under `MEASURE`. Use `-Quiet` to suppress per-file success lines during large runs.
+Run `Invoke-Pester ./tests -CI` with Git history, PowerShell 7 and Pester 5 on Linux. Windows Actions uses invented profiles and disposable NTFS virtual disks. The interruption jobs pause test copies at specific operations and kill the child process. Unmodified scripts perform recovery. The Small and Sparse jobs log timings, logical size and NTFS file allocation under `MEASURE`. Large folders use up to four workers for fresh small-file backups. The Small job also runs the previous writer on the same machine and compares inventories. The generated tests use seeds 5000–5199. After an expected refusal they isolate the unsupported fixture and check a complete retry. Use `-Quiet` to suppress per-file success lines during large runs.

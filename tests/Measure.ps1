@@ -70,3 +70,27 @@ if ($Suite -eq 'Sparse') {
     Require ((Get-FileHash "$docs\large.bin").Hash -eq (Get-FileHash $actual[0]).Hash) 'All five GiB match'
 }
 Write-Host "MEASURE $Suite count=$count logicalBytes=$logical allocatedPayloadBytes=$allocated manifestAndSealBytes=$manifestBytes"
+
+# Repeat the previous branch writer on the same already-read input and disk.
+# This includes its startup, flush, verification and manifest time, just like backup.
+if ($Suite -eq 'Small') {
+    $oldWriter = "$work\round4"
+    git -C $repo archive --format=zip -o "$oldWriter.zip" b229fe2
+    if ($LASTEXITCODE) { throw 'Cannot obtain the round 4 baseline' }
+    [IO.Compression.ZipFile]::ExtractToDirectory("$oldWriter.zip",$oldWriter)
+    [void][IO.Directory]::CreateDirectory('Q:\baseline')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    & pwsh -NoProfile -NonInteractive -File "$oldWriter\backup.ps1" -ProfilePath $src -DestinationPath Q:\baseline -Quiet -Yes
+    $timer.Stop()
+    if ($LASTEXITCODE) { throw 'The baseline did not finish' }
+    $baseline = Get-Snapshot 'Q:\baseline'
+    $oldList = ([IO.File]::ReadAllText("$baseline\manifest.json") | ConvertFrom-Json).Entries
+    $newList = ([IO.File]::ReadAllText("$snapshot\manifest.json") | ConvertFrom-Json).Entries
+    $lookup = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($record in $oldList) { $lookup.Add($record.Path,$record.SHA256) }
+    Require ($newList.Count -eq $lookup.Count) 'Same inventory count as round 4'
+    foreach ($record in $newList) {
+        if (!$lookup.ContainsKey($record.Path) -or $lookup[$record.Path] -ne $record.SHA256) { throw 'Baseline content mismatch' }
+    }
+    Write-Host "MEASURE Small baseline seconds=$([math]::Round($timer.Elapsed.TotalSeconds,2))"
+}
