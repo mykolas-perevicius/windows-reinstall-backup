@@ -45,6 +45,7 @@ function Test-Refusal($label, $setup={}, $expectSafe=$false) {
     $ok = if ($expectSafe) { $safe -and !$status } else { $message -match '^NOT SAFE TO WIPE' -and $status -eq 1 }
     if ($injection -and ![IO.File]::Exists($trigger)) { $ok = $false; $message = "Mutation did not run. $result" }
     if ([IO.File]::Exists($report) -and ![IO.File]::ReadAllText($report).TrimEnd().EndsWith($message)) { $ok = $false }
+    if ($label -like '*folder*') { $result | Write-Host }
     Write-Host "TEST $label passed=$ok exit=$status $message"
     if (!$ok) { $failedTests.Add($label) }
 }
@@ -81,6 +82,10 @@ if (!$IsWindows) {
     Test-Refusal file-to-folder {
         [IO.File]::Delete("$sample/Documents/a.txt")
         [void][IO.Directory]::CreateDirectory("$sample/Documents/a.txt")
+    }
+    Test-Refusal file-to-folder-move {
+        [IO.File]::Move("$sample/Documents/b.txt","$caseDir/old")
+        [void][IO.Directory]::CreateDirectory("$sample/Documents/b.txt")
     }
     Test-Refusal folder-to-file {
         [IO.Directory]::Delete("$sample/Documents/Empty")
