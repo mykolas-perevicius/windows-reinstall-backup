@@ -27,6 +27,7 @@ function Test-Refusal($label, $setup={}, $expectSafe=$false) {
     $timing = 'report'
     $trigger = "$caseDir/triggered"
     . $setup
+    if ($label -like '*folder*') { Start-Sleep -Seconds 2 }
     if ($injection) {
         $file = "$codeDir/inventory.ps1"
         $code = [IO.File]::ReadAllText($file)
@@ -45,7 +46,11 @@ function Test-Refusal($label, $setup={}, $expectSafe=$false) {
     $ok = if ($expectSafe) { $safe -and !$status } else { $message -match '^NOT SAFE TO WIPE' -and $status -eq 1 }
     if ($injection -and ![IO.File]::Exists($trigger)) { $ok = $false; $message = "Mutation did not run. $result" }
     if ([IO.File]::Exists($report) -and ![IO.File]::ReadAllText($report).TrimEnd().EndsWith($message)) { $ok = $false }
-    if ($label -like '*folder*') { $result | Write-Host }
+    if ($label -like '*folder*') {
+        $result | Write-Host
+        # An unrelated watcher notification must not mask a missed type check.
+        $ok = $ok -and "$result" -match 'type mismatch|folder in backup|file in backup'
+    }
     Write-Host "TEST $label passed=$ok exit=$status $message"
     if (!$ok) { $failedTests.Add($label) }
 }
