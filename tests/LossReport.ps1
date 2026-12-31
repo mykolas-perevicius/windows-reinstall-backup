@@ -8,6 +8,7 @@ $store = "$work\copies"
 foreach ($dir in $documents,$reports,$store) { [void][IO.Directory]::CreateDirectory($dir) }
 [IO.File]::WriteAllText("$documents\covered.txt",'sample')
 [IO.File]::WriteAllText("$documents\changed.txt",'early')
+[IO.File]::WriteAllText("$documents\edited.txt",'first')
 $copy = & "$repo\backup.ps1" -ProfilePath $person -DestinationPath $store -PassThru -Compress -Quiet -Yes
 if ($LASTEXITCODE) { throw 'Could not build report fixture' }
 $folder = $copy.Path
@@ -31,6 +32,8 @@ foreach ($example in $examples) {
     [IO.File]::WriteAllText($path,'CONTENT-CANARY-DO-NOT-PRINT')
 }
 [IO.File]::WriteAllText("$documents\changed.txt",'longer than the saved copy')
+[IO.File]::WriteAllText("$documents\edited.txt",'other')
+[IO.File]::SetLastWriteTimeUtc("$documents\edited.txt",[datetime]::UtcNow.AddDays(1))
 [IO.File]::SetAttributes("$documents\online.txt",'Offline')
 $outside = [IO.Directory]::CreateDirectory("$work\outside").FullName
 [IO.File]::WriteAllText("$outside\do-not-follow.pst",'fixture')
@@ -51,7 +54,7 @@ try {
         $options = @('-ProfilePath',$person,'-ScanRoot',$pc,'-BackupPath',$choice,'-ReportPath',$report)
         Invoke-TestCommand what-would-i-lose $options
         $page = [IO.File]::ReadAllText($report)
-        foreach ($term in 'Guest','Firefox / demo.default','Chrome / Profile 3','SSH keys','GPG keys','WSL','Docker volumes','demo-volume','Inbox.pst','cache.ost','Possible licence','Driver files','Photos','locked.txt','online.txt','Cloud-only','Locked or unreadable','[save] &amp; café','Links or encrypted','viewport','Content-Security-Policy') {
+        foreach ($term in 'Guest','changed.txt','edited.txt','Firefox / demo.default','Chrome / Profile 3','SSH keys','GPG keys','WSL','Docker volumes','demo-volume','Inbox.pst','cache.ost','Possible licence','Driver files','Photos','locked.txt','online.txt','Cloud-only','Locked or unreadable',([Net.WebUtility]::HtmlEncode('[save] & café 📚.sav')),'Links or encrypted','viewport','Content-Security-Policy') {
             if (!$page.Contains($term)) { throw "Missing report term $term" }
         }
         Require ($page -notmatch 'CONTENT-CANARY|private-name|do-not-follow|safe\s+to\s+wipe|<script|covered\.txt|https?://') 'Report excludes contents, linked data, covered names and clearance wording'

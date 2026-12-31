@@ -15,6 +15,13 @@ $original = Get-Root $ProfilePath
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)
 $parent = Get-Root ([IO.Path]::GetDirectoryName($destination))
 Assert-Name ([IO.Path]::GetFileName($destination))
+# Reject alternate spellings of backup paths too (including Windows short names).
+for ($dir = [IO.DirectoryInfo]::new($parent); $dir; $dir = $dir.Parent) {
+    if ([IO.File]::Exists([IO.Path]::Combine($dir.FullName,'manifest.json.sha256')) -or
+        ($dir.Name -like 'WindowsBackup_*' -and [IO.Directory]::Exists([IO.Path]::Combine($dir.FullName,'Files')))) {
+        throw 'Choose a report location outside backup folders.'
+    }
+}
 if ([IO.Path]::GetExtension($destination) -ne '.html' -or $null -ne (Get-Attributes $destination)) {
     throw 'Choose a new .html file in an existing folder.'
 }
@@ -34,7 +41,7 @@ if ($original -eq [IO.Path]::GetPathRoot($original)) { throw 'Select a user prof
 Assert-Name ([IO.Path]::GetFileName($chosen))
 Assert-Separate $original ($chosen + $separator)
 if ($PSBoundParameters.ContainsKey('ScanRoot')) {
-    if (!$ScanRoot) { throw 'Specify at least one scan folder.' }
+    if (!$ScanRoot -or @($ScanRoot | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count) { throw 'Specify at least one scan folder.' }
     $roots = @($ScanRoot | ForEach-Object { Get-Root $_ })
     if (!($roots | Where-Object { $original.StartsWith($_,[StringComparison]::OrdinalIgnoreCase) })) {
         throw 'The scan must include the selected profile.'

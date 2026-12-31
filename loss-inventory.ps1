@@ -1,6 +1,6 @@
 # No file contents are used for coverage. Only the selected backup's two
 # inventory records are read. The ZIP payload is never decompressed.
-$coverage = [Collections.Generic.Dictionary[string,long]]::new([StringComparer]::Ordinal)
+$coverage = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
 $gaps = [ordered]@{}
 $notes = [Collections.Generic.List[string]]::new()
 $totals = @{ Files=0L; Bytes=0L; Unknown=0L }
@@ -29,16 +29,18 @@ function Read-ListRecord($name,$limit) {
     if ($zip) {
         $member = $zip.GetEntry($name)
         if (!$member -or $member.Length -gt $limit) { throw 'Invalid inventory entry' }
+        $length = $member.Length
         $stream = $member.Open()
     } else {
         $path = Resolve-Entry ($chosen+$separator) $name
-        if ([IO.FileInfo]::new($path).Length -gt $limit) { throw 'Oversize inventory' }
+        $length = [IO.FileInfo]::new($path).Length
+        if ($length -gt $limit) { throw 'Oversize inventory' }
         $stream = [IO.File]::OpenRead($path)
     }
     try {
         $reader = [IO.BinaryReader]::new($stream)
-        $bytes = $reader.ReadBytes($limit+1)
-        if ($bytes.Length -gt $limit) { throw 'Oversize inventory' }
+        $bytes = $reader.ReadBytes([int]$length + 1)
+        if ($bytes.Length -ne $length) { throw 'Oversize inventory' }
         return ,$bytes
     } finally { $stream.Dispose() }
 }
@@ -78,13 +80,16 @@ function Read-Coverage {
             if ($zip) {
                 $file = $zip.GetEntry('Files/' + $item.Path)
                 if (!$file -or $file.Length -ne $item.Size) { continue }
+                $when = $file.LastWriteTime.UtcDateTime
             } else {
                 try {
                     $path = Resolve-Entry $payload $item.Path
-                    if (![IO.File]::Exists($path) -or [IO.FileInfo]::new($path).Length -ne $item.Size) { continue }
+                    $stored = [IO.FileInfo]::new($path)
+                    if (!$stored.Exists -or $stored.Length -ne $item.Size) { continue }
+                    $when = $stored.LastWriteTimeUtc
                 } catch { continue }
             }
-            $coverage.Add($item.Path,$item.Size)
+            $coverage.Add($item.Path,[ValueTuple[long,datetime]]::new($item.Size,$when))
         }
     } catch {
         $coverage.Clear()
@@ -153,6 +158,8 @@ function Group-Uncovered($relative,$area,$leaf,[long]$size) {
         Add-Gap 'Possible licence files' 'Licence-related files' $size
     } elseif ($relative -match '(?:^|/)DriverStore/FileRepository/([^/]+)/|\.inf$') {
         Add-Gap 'Driver files' $(if ($Matches[1]) { $Matches[1] } else { $leaf }) $size
+    } elseif (Test-Sensitive $relative) {
+        Add-Gap 'Other potentially sensitive files' 'Names withheld' $size
     } elseif ($area -eq 'Other profile folders' -and $relative -match '^(Documents|Desktop|Pictures|Videos|Downloads|Music)/') {
         Add-Gap 'Personal files' $relative $size
     } else {
@@ -164,17 +171,19 @@ function Read-Tree([string]$root) {
     $homeParent = [IO.Directory]::GetParent($original.TrimEnd($separator)).FullName.TrimEnd($separator) + $separator
     $stack = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
     $stack.Push([IO.DirectoryInfo]::new($root))
-    $cmp = [StringComparison]::OrdinalIgnoreCase
+    $cmp = [StringComparison]::Ordinal
+    $usersDir = [IO.DirectoryInfo]::new($homeParent).Name -eq 'Users'
+    $timeTolerance = if ([IO.File]::Exists($chosen)) { 2 } else { 0 }
     while ($stack.Count) {
         $dir = $stack.Pop()
         $base = $dir.FullName.TrimEnd($separator) + $separator
-        if ($base.StartsWith($chosen+$separator,$cmp)) { continue }
+        if ($base.StartsWith($chosen+$separator,[StringComparison]::OrdinalIgnoreCase)) { continue }
         try {
             Assert-Local $dir.Attributes $dir.Name
             foreach ($node in $dir.EnumerateFileSystemInfos()) {
                 try {
                     $full = $node.FullName
-                    if ($full.Equals($chosen,$cmp)) { continue }
+                    if ($full.Equals($chosen,[StringComparison]::OrdinalIgnoreCase)) { continue }
                     $flags = [int]$node.Attributes
                     if ($flags -lt 0) { throw 'Unavailable metadata' }
                     $isFolder = [bool]($flags -band 16)
@@ -191,7 +200,9 @@ function Read-Tree([string]$root) {
                     $size = $node.Length
                     if ($full.StartsWith($original,$cmp)) {
                         $relative = $full.Substring($original.Length).Replace($separator,'/')
-                        if ($coverage.ContainsKey($relative) -and $coverage[$relative] -eq $size) { continue }
+                        $record = $coverage[$relative]
+                        if ($null -ne $record -and $record.Item1 -eq $size -and
+                            [math]::Abs(($record.Item2 - $node.LastWriteTimeUtc).TotalSeconds) -le $timeTolerance) { continue }
                         # Probe sharing with a handle, never a read. Do not request a
                         # data handle on keys, browser stores, links or placeholders.
                         if ($relative -notmatch '(?:^|/)(?:\.ssh|ssh|\.gnupg|gnupg|User Data|Profiles|Docker|wsl)/|\.(?:pem|key|pfx|p12|ppk|asc|gpg|pgp|vhdx?|lic)$' -and
@@ -205,7 +216,7 @@ function Read-Tree([string]$root) {
                             }
                         }
                         Group-Uncovered $relative 'Other profile folders' $node.Name $size
-                    } elseif ($full.StartsWith($homeParent,$cmp) -and $homeParent -ne [IO.Path]::GetPathRoot($homeParent)) {
+                    } elseif ($usersDir -and $full.StartsWith($homeParent,$cmp)) {
                         Add-Gap 'Other user profiles' $full.Substring($homeParent.Length).Split($separator)[0] $size
                     } else {
                         $relative = $full.Substring($root.Length).Replace($separator,'/')
@@ -233,8 +244,9 @@ function Size-Label([long]$length) {
 function New-LossPage {
     $summary = if ($totals.Files) {
         $noun = if ($totals.Files -eq 1) { 'file' } else { 'files' }
-        "This backup does not account for $($totals.Files) scanned $noun ($(Size-Label $totals.Bytes))."
-    } else { 'No missing files were identified by name and size alone.' }
+        $verb = if ($totals.Files -eq 1) { 'is' } else { 'are' }
+        "$($totals.Files) scanned $noun ($(Size-Label $totals.Bytes)) $verb missing or unconfirmed in this backup."
+    } else { 'File contents and account access remain unverified.' }
     if ($totals.Unknown) { $notes.Add("Uninspected items or locations: $($totals.Unknown).") }
     $html = [Text.StringBuilder]::new()
     [void]$html.Append(@"
@@ -246,19 +258,28 @@ function New-LossPage {
 :root{color-scheme:dark}*{box-sizing:border-box}body{background:#101619;color:#edf4f2;margin:0;font:16px/1.55 system-ui,sans-serif}
 main{max-width:52rem;padding:clamp(1rem,5vw,3rem);margin:auto}header{padding-block:1rem;border-top:4px solid #ffbc80}
 h1{font-size:clamp(1.55rem,5vw,2.4rem);letter-spacing:-.025em;line-height:1.2;margin:.6rem 0 1.25rem}
-h2{font-size:1.17rem;margin:0 0 .65rem;color:#8fe3d4}p,footer{color:#c2cecf}strong{color:#ffbc80}
+summary{font-size:1.12rem;font-weight:650;color:#8fe3d4;cursor:pointer;overflow-wrap:anywhere}summary small{display:block;color:#c2cecf;font-weight:400;font-size:.93rem}ul{padding-top:.5rem}p,footer{color:#c2cecf}strong{color:#ffbc80}
 section{background:#192328;border:1px solid #344448;border-radius:12px;padding:1rem;margin:1rem 0}
 ul{list-style:none;margin:0;padding:0}li{display:flex;gap:.5rem 1rem;justify-content:space-between;align-items:baseline;flex-wrap:wrap;border-top:1px solid #324146;padding:.6rem 0}
 bdi{overflow-wrap:anywhere;min-width:0}span{font-variant-numeric:tabular-nums;color:#c2cecf;font-size:.94rem}
 footer{margin-top:2rem;border-top:1px solid #344448;padding-top:1rem} @media(max-width:32rem){li{display:grid;grid-template-columns:minmax(0,1fr);gap:.1rem}}
 </style></head><body><main><header><h1>$summary</h1>
-<p><strong>What would I lose?</strong> Names and sizes can miss changes to files of the same size. File contents were not checked. Inaccessible folders can hide more files.</p>
+<p><strong>What would I lose?</strong> Names, sizes and modification times can miss changes. File contents were not checked. Inaccessible folders can hide more files.</p>
 "@)
     foreach ($note in $notes) { [void]$html.Append("<p>$(Escape-Label $note)</p>") }
     [void]$html.Append('</header>')
-    foreach ($category in $gaps.Keys) {
+    $priority = 'Locked or unreadable files','Cloud-only or offline','Unavailable locations','Links or encrypted items',
+        'Other user profiles','Personal files','SSH keys and settings','GPG keys and settings','Browser profiles',
+        'Outlook data files','WSL distributions','WSL disk images','Docker volumes','Possible game saves'
+    $ordered = @($priority | Where-Object { $gaps.Contains($_) }) + @($gaps.Keys | Where-Object { $_ -notin $priority })
+    foreach ($category in $ordered) {
         $items = $gaps[$category]
-        [void]$html.Append("<section><h2>$(Escape-Label $category)</h2><ul>")
+        $expanded = if ($items.Count -le 6) { ' open' } else { '' }
+        $sum = 0L
+        $count = 0L
+        foreach ($row in $items.Values) { $sum += $row.Bytes; $count += $row.Count }
+        $detail = if ($count) { "Files: $count · $(Size-Label $sum)" } else { "Names: $($items.Count)" }
+        [void]$html.Append("<section><details$expanded><summary>$(Escape-Label $category)<small>$detail</small></summary><ul>")
         foreach ($pair in ($items.GetEnumerator() | Sort-Object {$_.Value.Bytes} -Descending)) {
             $value = $pair.Value
             $status = if ($value.Registration) { 'Recovery unconfirmed' }
@@ -268,7 +289,7 @@ footer{margin-top:2rem;border-top:1px solid #344448;padding-top:1rem} @media(max
             if ($value.Unknown) { $status += " $($value.Unknown) uninspected" }
             [void]$html.Append("<li><bdi>$(Escape-Label $pair.Key)</bdi><span>$status</span></li>")
         }
-        [void]$html.Append('</ul></section>')
+        [void]$html.Append('</ul></details></section>')
     }
     [void]$html.Append('<footer>Names and sizes only. Cloud data, browser passwords, activation rights and working drivers cannot be confirmed. WSL and Docker images were not opened. Their contents and any data on other or disconnected disks remain unconfirmed. Keep this page private.</footer></main></body></html>')
     $html.ToString()
