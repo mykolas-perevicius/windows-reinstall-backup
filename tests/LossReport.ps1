@@ -73,3 +73,5 @@ Require (![IO.File]::Exists("$outside\forbidden.html") -and ![IO.File]::Exists("
 $interrupted = "$reports\incomplete.html"
 Invoke-TestCommand what-would-i-lose ($common + $interrupted)
 Require ([IO.File]::ReadAllText("$folder\Adding.lock") -eq 'unfinished' -and [IO.File]::ReadAllText($interrupted) -match 'unconfirmed') 'No repair of interrupted data'
+. "$PSScriptRoot/RegistrationFixture.ps1"
+Test-RegistrationFixture

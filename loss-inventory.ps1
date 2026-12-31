@@ -99,6 +99,10 @@ function Read-Coverage {
 
 # Read only named registration fields. Never request licence IDs, product keys,
 # registry exports, driver binaries, running services or virtual disk contents.
+function Open-RegistrationList($hive,$path) {
+    ([Microsoft.Win32.Registry]::$hive).OpenSubKey($path,$false)
+}
+
 function Read-InstalledNames {
     $sources = @(
         @('WSL distributions','CurrentUser','Software\Microsoft\Windows\CurrentVersion\Lxss','DistributionName'),
@@ -110,7 +114,7 @@ function Read-InstalledNames {
         $category,$hive,$path,$field = $spec
         $key = $null
         try {
-            $key = ([Microsoft.Win32.Registry]::$hive).OpenSubKey($path,$false)
+            $key = Open-RegistrationList $hive $path
             if (!$key) { continue }
             foreach ($id in $key.GetSubKeyNames()) {
                 $sub = $null
@@ -148,7 +152,7 @@ function Group-Uncovered($relative,$area,$leaf,[long]$size) {
         Add-Gap 'Docker volumes' $Matches[1] $size
     } elseif ($relative -match '(?:^|/)(?:Docker|DockerDesktop)/.*\.vhdx?$|(?:^|/)docker_data\.vhdx$') {
         Add-Gap 'Docker volumes' "Disk image / $leaf" $size
-    } elseif ($relative -match '(?:^|/)(?:wsl/|[^/]+/LocalState/)(?:.*/)?(?:ext4|rootfs)\.vhdx?$|(?:^|/)ext4\.vhdx$') {
+    } elseif ($relative -match '(?:^|/)(?:wsl/.*|[^/]+/LocalState/(?:ext4|rootfs)|ext4)\.vhdx?$') {
         Add-Gap 'WSL disk images' $leaf $size
     } elseif ($relative -match '(?:^|/)(?:Saved Games|GameSaves|SaveGames|My Games|LocalLow|Steam/userdata)/([^/]+)/') {
         Add-Gap 'Possible game saves' $Matches[1] $size
@@ -179,7 +183,10 @@ function Read-Tree([string]$root) {
         $base = $dir.FullName.TrimEnd($separator) + $separator
         if ($base.StartsWith($chosen+$separator,[StringComparison]::OrdinalIgnoreCase)) { continue }
         try {
-            Assert-Local $dir.Attributes $dir.Name
+            # A cached DirectoryInfo can predate a link substitution.
+            $current = Get-Attributes $dir.FullName
+            Assert-Local $current $dir.Name
+            if (!($current -band 16)) { throw 'Directory unavailable' }
             foreach ($node in $dir.EnumerateFileSystemInfos()) {
                 try {
                     $full = $node.FullName
@@ -188,8 +195,9 @@ function Read-Tree([string]$root) {
                     if ($flags -lt 0) { throw 'Unavailable metadata' }
                     $isFolder = [bool]($flags -band 16)
                     if ($flags -band 0x441000) {
-                        if ($isFolder) { Add-Gap 'Cloud-only or offline' $node.Name 0 $true }
-                        else { Add-Gap 'Cloud-only or offline' $node.Name $node.Length }
+                        $label = if (Test-Sensitive $full.Replace($separator,'/')) { 'Names withheld' } else { $node.Name }
+                        if ($isFolder) { Add-Gap 'Cloud-only or offline' $label 0 $true }
+                        else { Add-Gap 'Cloud-only or offline' $label $node.Length }
                         continue
                     }
                     if ($flags -band 0x4400) {
@@ -208,7 +216,7 @@ function Read-Tree([string]$root) {
                         if ($relative -notmatch '(?:^|/)(?:\.ssh|ssh|\.gnupg|gnupg|User Data|Profiles|Docker|wsl)/|\.(?:pem|key|pfx|p12|ppk|asc|gpg|pgp|vhdx?|lic)$' -and
                             !(Test-Sensitive $relative)) {
                             try {
-                                $handle = [IO.File]::OpenHandle($full,'Open','Read','Read')
+                                $handle = [IO.File]::OpenHandle($full,'Open','Read','ReadWrite, Delete')
                                 $handle.Dispose()
                             } catch {
                                 Add-Gap 'Locked or unreadable files' $node.Name $size
@@ -232,6 +240,7 @@ function Read-Tree([string]$root) {
 function Escape-Label([string]$name) {
     $name = $name -replace '[\p{Cc}\p{Cf}]',' ' -replace 'safe\s+to\s+wipe','[hidden]'
     $name = $name -replace '(?i)\b(?:[a-z0-9]{5,8}-){3,}[a-z0-9]{5,8}\b|[a-z0-9+/=_-]{32,}','[hidden]'
+    if ($name -match 'BEGIN .*KEY|ssh-(rsa|ed25519)|password\s*[:=]|token\s*[:=]') { return 'Name withheld' }
     [Net.WebUtility]::HtmlEncode($name)
 }
 function Size-Label([long]$length) {

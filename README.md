@@ -11,6 +11,20 @@ For backup, paste the full user folder and an existing folder on a different dis
 
 Windows PowerShell 5.1 is unsupported. Close apps and pause sync. Check physical disks and drive letters in Disk Management. **Keep a second copy on a separate device and try restoring files before wiping anything.**
 
+## What would I lose?
+
+Run this before reinstalling. Choose an existing backup folder or ZIP and a **new** HTML file outside the backup. The page works offline. Keep it private because it names files, profiles and applications.
+
+```powershell
+.\what-would-i-lose.ps1 -BackupPath 'D:\WindowsBackup_REPLACE_ME' -ReportPath 'D:\missing.html'
+```
+
+The report scans local fixed disks and compares the signed-in profile with the backup inventory. Use `-ProfilePath` for a different profile. Use `-ScanRoot 'C:\Users','E:\Projects'` to limit the scan to specific folders including that profile. A limited scan omits registry and device queries.
+
+- Only the report is written. The scanner reads the selected inventory and its checksum. It compares names, sizes and modification times without reading personal file contents. For ordinary missing profile files it briefly requests a read-only handle to detect sharing errors. It skips links and offline placeholders.
+- Look for other profiles, browser and key stores, possible game saves, Outlook files, Docker and WSL storage and folders outside the profile. Whole-PC scans include program and system folders. Counts are per file path. Blocked folders have unknown contents.
+- App, device and current-account distribution names are reminders. Registration lists cannot establish licence rights, working drivers or the contents of virtual disks. Same-size edits with unchanged timestamps can escape detection. The report gives no wipe verdict. Use the separate comparison below for byte verification.
+
 ## Back up and compare
 
 ```powershell
@@ -81,3 +95,5 @@ Default coverage includes Documents, Desktop, Pictures, Videos, Music, Downloads
 Each run creates a fresh folder with `Files` and `manifest.json`. SHA-256 and byte counts detect corruption. Trust only your own backups because someone can rewrite both the inventory and its checksum. Copies preserve file contents, modification times and Windows hidden/read-only file flags. Named NTFS streams, junctions, ambiguous Windows names and offline files can block completion. Secure these separately. There is no live snapshot, ACL or hard-link preservation. Check cloud sync and recovery keys separately.
 
 Run `Invoke-Pester ./tests -CI` with Git history, PowerShell 7 and Pester 5 on Linux. Windows Actions uses invented profiles and disposable NTFS virtual disks. The clearance workflow also runs on Linux. Its timing tests inject changes at specific points in disposable copies of the scripts. The interruption jobs pause test copies at specific operations and kill the child process. Unmodified scripts perform recovery. The Small and Sparse jobs log timings, logical size and NTFS file allocation under `MEASURE`. Large folders use up to two workers for fresh small-file backups. The Small job also runs the previous writer on the same machine and compares inventories. The generated tests use seeds 5000–5199. After an expected refusal they isolate the unsupported fixture and check a complete retry. Use `-Quiet` to suppress per-file success lines during large runs.
+
+The isolated reversion workflow runs the four outside-review regressions on intact code and with one guard removed per disposable copy. Each job requires both the expected failing exit and its specific unsafe result. The original scripts in the checkout are unchanged.
