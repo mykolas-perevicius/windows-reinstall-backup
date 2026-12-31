@@ -1,5 +1,5 @@
 # Run only in an ephemeral GitHub-hosted Windows job.
-param([ValidateSet('Recovery','Small','Sparse','BackupKill','RestoreKill','UpdateKill','Guide','RandomA','RandomB','History','ReturnGuide','Clearance')][string]$Suite='Recovery')
+param([ValidateSet('Recovery','Small','Sparse','BackupKill','RestoreKill','UpdateKill','Guide','RandomA','RandomB','History','ReturnGuide','Clearance','LossReport')][string]$Suite='Recovery')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -47,6 +47,7 @@ try {
         'attach vdisk','create partition primary','format fs=ntfs quick label=SampleOnly','assign letter=Q')
     Require ([IO.DriveInfo]::new('Q').VolumeLabel -eq 'SampleOnly') 'Isolated NTFS volume'
     if ($Suite -in 'Small','Sparse') { . "$PSScriptRoot/Measure.ps1"; return }
+    if ($Suite -eq 'LossReport') { . "$PSScriptRoot/LossReport.ps1"; return }
     if ($Suite -eq 'Clearance') { . "$PSScriptRoot/Clearance.ps1"; return }
     if ($Suite -eq 'ReturnGuide') { . "$PSScriptRoot/ReturnGuide.ps1"; return }
     if ($Suite -eq 'History') { . "$PSScriptRoot/History.ps1"; return }
