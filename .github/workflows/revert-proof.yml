@@ -1,0 +1,33 @@
+name: Isolated reversion proofs
+on:
+  push:
+    branches: [codex/safe-restore]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [late-backup-edit, file-to-folder, same-disk, unowned-partial]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Intact control must pass
+        shell: pwsh
+        run: ./tests/RevertProof.ps1 -Case ${{ matrix.case }}
+      - name: Reverted test must go red
+        id: reverted
+        continue-on-error: true
+        shell: pwsh
+        run: ./tests/RevertProof.ps1 -Case ${{ matrix.case }} -Revert
+      - name: Require the exact regression as well as a failing exit
+        shell: pwsh
+        run: |
+          if ('${{ steps.reverted.outcome }}' -ne 'failure' -or '${{ steps.reverted.outputs.witnessed }}' -ne 'true') {
+            throw 'Reversion did not reproduce the expected regression'
+          }

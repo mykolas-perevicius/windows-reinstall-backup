@@ -1,532 +1,99 @@
-# Windows Reinstall Backup & Restore
+# Windows reinstall backup
 
-A comprehensive PowerShell toolkit for backing up and restoring user data, configurations, and settings during Windows reinstalls. Intelligently copies only safe, necessary files while excluding system files that would break on a fresh install.
-
-## 🎯 Two Scripts, Complete Solution
-
-### **backup.ps1** - Backup Before Reinstall
-- Smart backup of user data and configurations
-- Exports system configuration for reference
-- Safe exclusions (node_modules, system files)
-- Detailed logging and restoration guide
-
-### **restore.ps1** - Automated Restoration ⭐ NEW!
-- **Automatically restores** all your backed up data
-- **Auto-installs VS Code extensions** from backup
-- **Fixes SSH key permissions** automatically
-- Interactive selective restore menu
-- Progress tracking and verification
-
-## Features
-
-### Backup Features
-- **Smart Backup**: Automatically identifies and backs up user data, development configs, and application settings
-- **System Config Export**: Captures environment variables, installed programs, and Windows features
-- **Safety Checks**: Verifies space, detects existing backups, and warns about large folders
-- **Progress Tracking**: Real-time progress indicators with detailed logging
-- **Dry Run Mode**: Preview what will be backed up without copying files
-- **Compression Support**: Optional ZIP compression to save space
-- **Detailed Logging**: Complete audit trail of all backup operations
-
-### Restore Features ⭐ NEW!
-- **Automated File Restoration**: Restores Documents, Desktop, Pictures, etc. to correct locations
-- **Config Restoration**: SSH keys, Git config, VS Code settings, Terminal config
-- **VS Code Extensions**: Automatically reinstalls all extensions from backup
-- **SSH Permission Fix**: Automatically sets correct permissions on restored SSH keys
-- **Selective Restore**: Interactive menu to choose what to restore
-- **Progress Tracking**: See what's being restored in real-time
-- **Manual Steps Guide**: Clear guidance on what still needs manual attention
-
-## Quick Start
-
-### Step 1: Backup (Before Reinstall)
+[Print the one-page checklist](reinstall-checklist.pdf). Keep the scripts and `FileTransfer.cs` together. From their folder, open PowerShell 7 on Windows and run the appropriate guide.
 
 ```powershell
-# Clone the repository
-git clone https://github.com/mykolas-perevicius/windows-reinstall-backup
-cd windows-reinstall-backup
-
-# Run backup to drive D: (will prompt for confirmation)
-.\backup.ps1 -TargetDrive D
+.\start-here.ps1       # Before reinstalling
+.\start-restore.ps1    # After reinstalling
 ```
 
-### Step 2: Restore (After Fresh Windows Install) ⭐
+For backup, paste the full user folder and an existing folder on a different disk. Check the sizes, drive labels and paths. Type **COPY** to proceed or **CANCEL** to stop. The guide backs up the selected files and checks the resulting folder against the entire profile. It never asks for passwords or keys. The space estimate uses logical sizes even for sparse files and includes a storage allowance. Free space can still change.
+
+Windows PowerShell 5.1 is unsupported. Close apps and pause sync. Check physical disks and drive letters in Disk Management. **Keep a second copy on a separate device and try restoring files before wiping anything.**
+
+## What would I lose?
+
+Run this before reinstalling. Choose an existing backup folder or ZIP and a **new** HTML file outside the backup. The page works offline. Keep it private because it names files, profiles and applications.
 
 ```powershell
-# Clone the repository on your fresh Windows
-git clone https://github.com/mykolas-perevicius/windows-reinstall-backup
-cd windows-reinstall-backup
-
-# Run the restore script (auto-detects backup location)
-.\restore.ps1
-
-# Or specify backup path explicitly
-.\restore.ps1 -BackupPath "C:\WindowsBackup_20241103_153000"
+.\what-would-i-lose.ps1 -BackupPath 'D:\WindowsBackup_REPLACE_ME' -ReportPath 'D:\missing.html'
 ```
 
-The restore script will:
-- ✅ Automatically restore all your files
-- ✅ Reinstall VS Code extensions
-- ✅ Fix SSH key permissions
-- ✅ Guide you through remaining manual steps
+The report scans local fixed disks and compares the signed-in profile with the backup inventory. Use `-ProfilePath` for a different profile. Use `-ScanRoot 'C:\Users','E:\Projects'` to limit the scan to specific folders including that profile. A limited scan omits registry and device queries.
 
-**See [RESTORE_GUIDE.md](RESTORE_GUIDE.md) for detailed restoration instructions.**
+- Only the report is written. The scanner reads the selected inventory and its checksum. It compares names, sizes and modification times without reading personal file contents. For ordinary missing profile files it briefly requests a read-only handle to detect sharing errors. It skips links and offline placeholders.
+- Look for other profiles, browser and key stores, possible game saves, Outlook files, Docker and WSL storage and folders outside the profile. Whole-PC scans include program and system folders. Counts are per file path. Blocked folders have unknown contents.
+- App, device and current-account distribution names are reminders. Registration lists cannot establish licence rights, working drivers or the contents of virtual disks. Same-size edits with unchanged timestamps can escape detection. The report gives no wipe verdict. Use the separate comparison below for byte verification.
 
-## Prerequisites
-
-- **Windows 10 or 11**
-- **PowerShell 5.1 or later** (pre-installed on Windows 10/11)
-- **Administrator privileges** (script will check and prompt)
-- **External drive** with sufficient free space (10GB+ recommended)
-- **Robocopy** (included with Windows)
-
-## Installation
-
-### Option 1: Clone via Git
-
-```powershell
-git clone https://github.com/[yourname]/windows-reinstall-backup
-cd windows-reinstall-backup
-```
-
-### Option 2: Download ZIP
-
-1. Download ZIP from [Releases](https://github.com/[yourname]/windows-reinstall-backup/releases)
-2. Extract to a folder
-3. Open PowerShell as Administrator
-4. Navigate to the extracted folder
-
-### Option 3: Direct Download
-
-```powershell
-# Download the script directly
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/[yourname]/windows-reinstall-backup/main/backup.ps1" -OutFile "backup.ps1"
-```
-
-## Usage
-
-### Basic Usage
-
-```powershell
-# Standard backup to drive D:
-.\backup.ps1 -TargetDrive D
-
-# Backup specific user
-.\backup.ps1 -TargetDrive D -Username "JohnDoe"
-
-# Exclude Downloads folder
-.\backup.ps1 -TargetDrive D -ExcludeDownloads
-
-# Compress backup into ZIP
-.\backup.ps1 -TargetDrive D -Compress
-```
-
-### Backup from Different Drive
-
-If you've already done a fresh Windows install and want to backup your old drive:
-
-```powershell
-# Backup FROM E: drive TO C: drive
-# (E: = old Windows installation, C: = new Windows installation)
-.\backup.ps1 -SourceDrive E -TargetDrive C -Username "YourOldUsername"
-
-# Example: Old Windows on E:, want backup stored on new Windows (C:)
-.\backup.ps1 -SourceDrive E -TargetDrive C -Username "OldUser"
-```
-
-### Dry Run (Preview)
-
-See what would be backed up without actually copying:
+## Back up and compare
 
 ```powershell
 .\backup.ps1 -TargetDrive D -WhatIf
+.\backup.ps1 -TargetDrive D
+# Or read an old profile from E:
+.\backup.ps1 -SourceDrive E -TargetDrive C -Username OldUser -ExcludeDownloads -Compress
+
+# Use the exact backup folder printed by the script and the original profile folder.
+$copy = 'D:\WindowsBackup_REPLACE_ME'
+$original = 'C:\Users\Sample'
+.\restore.ps1 -Check -BackupPath $copy -ProfilePath $original
+.\restore.ps1 -AddMissing -BackupPath $copy -ProfilePath $original -WhatIf
+.\restore.ps1 -AddMissing -BackupPath $copy -ProfilePath $original
 ```
 
-### Advanced Options
+**Read the last line.** With `-ProfilePath`, the check walks the whole original profile, including excluded folders. The report shows the ten largest and ten most recently modified misses, then groups all misses by reason. A blocked folder counts as one unknown location. Its contents cannot be counted. A newer timestamp alone is harmless when the bytes match.
+
+- **NOT SAFE TO WIPE** means keep the originals. Any miss, uncertainty, inaccessible location or detected activity blocks clearance. A comparison exits 1 in these cases. Close apps, download offline files, resolve permissions and check again. Even intentional exclusions count.
+- **SAFE TO WIPE** applies only to the compared profile's file contents while unchanged. The checker watches both trees, checks the files again and rechecks the disk assignments before issuing its verdict. Only Windows can give clearance. Linux profile checks always end unsafe, even if all recorded bytes match. This cannot cover other accounts, redirected data outside the profile, unsaved changes, future writes or a whole drive. Windows disk numbers cannot establish that virtual disks use independent hardware.
+- Without `-ProfilePath`, `-Check` verifies only the inventory. Exit 0 then means the recorded contents match. It never gives wipe clearance. Older manifests without a source path fingerprint can be compared but cannot authorize a wipe or top-up. Make a fresh backup.
+
+Reports are private text files beside the backup. Use `-ReportPath` for a new file outside both trees or `-WhatIf` for console output only. The check accepts a folder or ZIP.
+
+## Add missing files
+
+`-AddMissing` includes the comparison. It stages only eligible new or changed files, saves replaced versions in `Previous-*`, updates the manifest and checks again. Unchanged files are read for verification. **Existing ZIPs stay unchanged.** Top up the folder. Review the preview first, especially before adding either option below.
+
+- `-IncludeSkipped` expands the selection to intentionally excluded files, including unselected applications and folders.
+- `-IncludeSensitive` permits likely credentials on protected storage. Files in both categories require both switches. Name filters can miss secrets.
+
+## After an interruption
+
+Keep both disks and all previous versions intact. Close other copies of the scripts and repeat the command.
+
+- Backup starts a new uniquely named folder. Ignore incomplete folders and `.zip.partial` files.
+- Restore verifies the backup again and skips identical files. Windows records the volume, file ID and creation time of a temporary copy in a private temporary journal. Only a matching single-link file with matching partial contents can be discarded on retry. Unrecognized copies are preserved and reported. You may need to approve a conflict again.
+- Top-up stages changes before switching files. An ordinary restore or repeated `-AddMissing` first rolls back an unfinished switch using `Adding.lock`. A check or preview alone leaves it untouched. Keep `Previous-*` folders private. They can contain staged data and earlier versions. Never remove the lock by hand. If recovery reports damage, preserve everything and make a fresh backup from the originals.
+
+Process interruption tests cannot simulate power loss, media failure or corruption inside a filesystem operation.
+
+## Restore
+
+Create the new account and sign in once. Run `.\start-restore.ps1` from PowerShell 7. It searches ready drives, skips inaccessible locations and links, and verifies each backup before listing it. Scanning can take time. To narrow the search, use `.\start-restore.ps1 -SearchRoot 'F:\','G:\Archives'`.
+
+1. Choose a verified backup number. Check the date, location, logical size and computer label. The label is a short fingerprint of the computer name shown at backup time. It can repeat on similarly named machines. Older backups display **unknown**. A newer backup may belong to a different machine.
+2. Enter the new account's folder name under C:\Users or paste an existing full profile path. For a trial, choose an empty folder.
+3. Type **ALL** or part of a file or folder name. Search treats brackets and other punctuation literally.
+4. Choose a result by number. A number alone keeps differing files. To save their previous versions alongside them and replace only the conflicts shown for that choice, type the number followed by **REPLACE**. Type **CANCEL** at any question to stop.
+
+The guide reads back the selected destination files and checks folders again. A missing or different file means an incomplete restore and exit 1. Success covers only the selected inventory. Check any items left out at backup time separately. The guide can read a verified ZIP directly.
+
+For the original commands, extract ZIPs into an empty folder first.
 
 ```powershell
-# Combine options
-.\backup.ps1 -TargetDrive E -Username "JohnDoe" -ExcludeDownloads -Compress -Verbose
+.\restore.ps1 -BackupPath $copy -TargetUser NewUser -WhatIf
+.\restore.ps1 -BackupPath $copy -TargetUser NewUser -SelectiveRestore
 ```
 
-## Parameters
+For a trial, supply `-ProfilePath` with an existing empty folder instead of a user name. Without `-Check` or `-AddMissing`, this is the **destination**. Use `-SkipConfigs`, `-SkipUserFiles` or the menu. Identical files stay put. Replacing a different file requires an explicit **y** and saves a `.previous-<id>` file alongside it. `-Yes` skips the initial confirmation only. Exit 1 means inspect the failure. Earlier completed restores remain in place.
 
-| Parameter | Type | Description | Example |
-|-----------|------|-------------|---------|
-| `-TargetDrive` | String | Drive letter for backup destination | `D`, `E` |
-| `-SourceDrive` | String | Drive letter to backup FROM (default: `C`) | `E`, `D` |
-| `-Username` | String | Windows username to backup (default: current user) | `JohnDoe` |
-| `-ExcludeDownloads` | Switch | Skip backing up Downloads folder | `-ExcludeDownloads` |
-| `-Compress` | Switch | Create ZIP archive after backup | `-Compress` |
-| `-WhatIf` | Switch | Preview without copying files | `-WhatIf` |
-| `-Verbose` | Switch | Show detailed output | `-Verbose` |
+Backup and restore prompt for missing arguments. Backup defaults to C: as source and also accepts `-ProfilePath` and an existing `-DestinationPath` on another drive. Restore defaults to C:\Users. Recover older backups without manifests manually into a separate empty folder.
 
-## What Gets Backed Up
+## Scope and privacy
 
-### User Folders (Full Copy)
-- ✅ Documents
-- ✅ Desktop
-- ✅ Pictures
-- ✅ Videos
-- ✅ Music
-- ✅ Downloads (optional, with size warning if >50GB)
+Default coverage includes Documents, Desktop, Pictures, Videos, Music, Downloads and selected developer, browser, game and app settings. **Use private encrypted storage.** The folder, reports, previous versions and ZIP are unencrypted. Common key and password filenames, SSH, AWS, Docker, Kubernetes, Firefox profiles and several app stores are excluded by default.
 
-### Development & Config Files
-- ✅ `.ssh/` directory (SSH keys)
-- ✅ `.gitconfig` (Git configuration)
-- ✅ `.aws/` (AWS credentials, if exists)
-- ✅ `.kube/` (Kubernetes config, if exists)
-- ✅ `.docker/` (Docker config, if exists)
-- ✅ Dotfiles (`.bashrc`, `.zshrc`, `.npmrc`, etc.)
+Each run creates a fresh folder with `Files` and `manifest.json`. SHA-256 and byte counts detect corruption. Trust only your own backups because someone can rewrite both the inventory and its checksum. Copies preserve file contents, modification times and Windows hidden/read-only file flags. Named NTFS streams, junctions, ambiguous Windows names and offline files can block completion. Secure these separately. There is no live snapshot, ACL or hard-link preservation. Check cloud sync and recovery keys separately.
 
-### VS Code Settings
-- ✅ `settings.json`
-- ✅ `keybindings.json`
-- ✅ `snippets/` folder
-- ✅ Installed extensions list (exported as text file)
+Run `Invoke-Pester ./tests -CI` with Git history, PowerShell 7 and Pester 5 on Linux. Windows Actions uses invented profiles and disposable NTFS virtual disks. The clearance workflow also runs on Linux. Its timing tests inject changes at specific points in disposable copies of the scripts. The interruption jobs pause test copies at specific operations and kill the child process. Unmodified scripts perform recovery. The Small and Sparse jobs log timings, logical size and NTFS file allocation under `MEASURE`. Large folders use up to two workers for fresh small-file backups. The Small job also runs the previous writer on the same machine and compares inventories. The generated tests use seeds 5000–5199. After an expected refusal they isolate the unsupported fixture and check a complete retry. Use `-Quiet` to suppress per-file success lines during large runs.
 
-### Windows Terminal
-- ✅ `settings.json` (themes, profiles, keybindings)
-
-### Browser Data (Selective)
-- ✅ Chrome bookmarks
-- ✅ Firefox profiles
-- ℹ️ Note: Sync should be enabled for full browser data
-
-### Game Configurations
-- ✅ `Documents\My Games\` folder
-- ✅ Game config files from AppData (`.cfg`, `.ini`, `.json`)
-- ✅ Common game launchers configs (Steam, Epic, Blizzard, etc.)
-
-### Application Settings
-- ✅ Spotify, Discord, Slack, OBS, VLC (from AppData\Roaming)
-
-### System Configuration Exports
-- ✅ Environment variables (User & System)
-- ✅ Installed programs list
-- ✅ Windows optional features
-- ✅ PowerShell modules
-- ✅ Network adapter configuration
-- ✅ System information
-
-## What Gets Excluded
-
-To ensure a clean restoration and avoid compatibility issues, the script **excludes**:
-
-- ❌ `C:\Program Files\` and `C:\Program Files (x86)\`
-- ❌ `C:\Windows\`
-- ❌ `C:\ProgramData\`
-- ❌ `.exe`, `.dll`, `.sys` files outside user directories
-- ❌ `node_modules/` folders (too large, reinstall via `npm install`)
-- ❌ Virtual environments (`venv/`, `.venv/`, `env/`)
-- ❌ `__pycache__/` directories
-- ❌ Temporary files and caches
-
-**Why?** These files are system-specific and would cause conflicts or errors on a fresh Windows install. Applications should be reinstalled, not copied.
-
-## Backup Directory Structure
-
-```
-D:\WindowsBackup_20240315_143022\
-├── Projects\
-├── Documents\
-├── Desktop\
-├── Pictures\
-├── Videos\
-├── Music\
-├── Downloads\
-├── SSHKeys\
-├── GitConfig\
-│   ├── .gitconfig
-│   ├── .aws\
-│   └── .kube\
-├── VSCodeSettings\
-│   ├── settings.json
-│   ├── keybindings.json
-│   ├── snippets\
-│   └── extensions.txt
-├── TerminalSettings\
-│   └── settings.json
-├── GameConfigs\
-│   └── My Games\
-├── AppDataRoaming_Selected\
-│   ├── Spotify\
-│   └── Discord\
-├── AppDataLocal_Selected\
-├── BrowserData\
-│   ├── Chrome_Bookmarks.json
-│   └── Firefox_Profiles\
-├── SystemConfig\
-│   ├── EnvironmentVariables_User.txt
-│   ├── EnvironmentVariables_System.txt
-│   ├── InstalledPrograms.txt
-│   ├── InstalledPrograms.csv
-│   ├── WindowsFeatures.csv
-│   ├── PowerShellModules.csv
-│   └── SystemInfo.txt
-├── RESTORATION_GUIDE.md
-├── BACKUP_SUMMARY.txt
-├── BackupLog.txt
-└── robocopy_log.txt
-```
-
-## Restoring After Fresh Install
-
-After completing your fresh Windows installation:
-
-1. **Connect backup drive** and verify backup folder exists
-2. **Open PowerShell as Administrator**
-3. **Navigate to backup folder**:
-   ```powershell
-   cd D:\WindowsBackup_20240315_143022
-   ```
-4. **Open the restoration guide**:
-   ```powershell
-   notepad RESTORATION_GUIDE.md
-   ```
-5. **Follow the step-by-step checklist** in the restoration guide
-
-The `RESTORATION_GUIDE.md` file contains:
-- Pre-restoration checklist
-- PowerShell commands to restore files
-- Instructions for reinstalling programs
-- How to restore environment variables
-- VS Code extension reinstallation
-- Post-restoration verification checklist
-
-### Quick Restore Example
-
-```powershell
-# Set backup path
-$backupPath = "D:\WindowsBackup_20240315_143022"
-$userPath = "C:\Users\YourUsername"
-
-# Restore user folders
-Copy-Item "$backupPath\Documents\*" "$userPath\Documents" -Recurse -Force
-Copy-Item "$backupPath\Desktop\*" "$userPath\Desktop" -Recurse -Force
-
-# Restore SSH keys
-Copy-Item "$backupPath\SSHKeys\*" "$userPath\.ssh" -Recurse -Force
-
-# Restore Git config
-Copy-Item "$backupPath\GitConfig\.gitconfig" "$userPath\.gitconfig" -Force
-
-# Restore VS Code settings
-$vscodeUser = "$env:APPDATA\Code\User"
-Copy-Item "$backupPath\VSCodeSettings\settings.json" "$vscodeUser\settings.json" -Force
-Copy-Item "$backupPath\VSCodeSettings\keybindings.json" "$vscodeUser\keybindings.json" -Force
-
-# Reinstall VS Code extensions
-Get-Content "$backupPath\VSCodeSettings\extensions.txt" | ForEach-Object {
-    code --install-extension $_
-}
-```
-
-## Execution Policy
-
-If you encounter an error about execution policy:
-
-```powershell
-# Check current policy
-Get-ExecutionPolicy
-
-# Set policy to allow script execution (run as Administrator)
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-
-# Or bypass for single execution
-PowerShell.exe -ExecutionPolicy Bypass -File .\backup.ps1 -TargetDrive D
-```
-
-## Troubleshooting
-
-### "Script must be run as Administrator"
-
-**Solution**: Right-click PowerShell and select "Run as Administrator"
-
-```powershell
-# Or elevate from current session:
-Start-Process powershell -Verb runAs
-```
-
-### "Drive does not exist"
-
-**Solution**: Verify the external drive is connected and note its letter
-
-```powershell
-# List available drives
-Get-PSDrive -PSProvider FileSystem
-```
-
-### "Not enough space"
-
-**Solution**: Check backup size estimate and free up space or use a larger drive
-
-```powershell
-# Check space on target drive
-Get-PSDrive D | Select-Object Name, @{Name="Free(GB)";Expression={[math]::Round($_.Free/1GB,2)}}
-
-# Estimate user folder sizes
-Get-ChildItem C:\Users\YourUsername -Directory | ForEach-Object {
-    $size = (Get-ChildItem $_.FullName -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-    [PSCustomObject]@{
-        Folder = $_.Name
-        SizeGB = [math]::Round($size / 1GB, 2)
-    }
-} | Sort-Object SizeGB -Descending
-```
-
-### Robocopy Errors
-
-Robocopy exit codes:
-- **0-7**: Success (0 = no files copied, 1 = files copied, 2 = extra files/dirs, etc.)
-- **8+**: Errors occurred
-
-Check `robocopy_log.txt` in the backup folder for details.
-
-### SSH Keys Not Working After Restore
-
-**Solution**: Fix permissions on `.ssh` folder
-
-```powershell
-icacls "$env:USERPROFILE\.ssh" /inheritance:r
-icacls "$env:USERPROFILE\.ssh" /grant:r "${env:USERNAME}:(OI)(CI)F"
-```
-
-### Very Slow Backup
-
-**Possible causes**:
-- Large Downloads folder (use `-ExcludeDownloads`)
-- Slow external drive (USB 2.0 vs USB 3.0)
-- Antivirus scanning files during copy (temporarily disable)
-- Many small files (normal for node_modules, which are excluded)
-
-## Best Practices
-
-### Before Running Backup
-
-- [ ] Close all applications (especially browsers, VS Code, games)
-- [ ] Ensure external drive has sufficient space (check with `-WhatIf`)
-- [ ] Verify drive is connected via USB 3.0 or faster
-- [ ] Run Windows Update to ensure latest OS version is backed up
-
-### After Backup
-
-- [ ] Review `BACKUP_SUMMARY.txt`
-- [ ] Check `BackupLog.txt` for any errors
-- [ ] Verify a few critical files exist in the backup
-- [ ] Test opening a few backed up files
-- [ ] Keep backup drive in safe location during reinstall
-- [ ] Consider a second backup of truly irreplaceable files (photos, projects)
-
-### Security Considerations
-
-- 🔒 **Backup contains sensitive data**: SSH keys, credentials, tokens
-- 🔒 **Keep backup drive secure**: Store in a safe place
-- 🔒 **Encrypt if possible**: Consider BitLocker or VeraCrypt for the backup drive
-- 🔒 **Delete after restoration**: Securely wipe backup after successful restore
-- 🔒 **Don't share**: Never upload backup to public cloud or share with others
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-### Reporting Issues
-
-If you encounter a bug or have a feature request:
-
-1. Check [existing issues](https://github.com/[yourname]/windows-reinstall-backup/issues)
-2. Create a new issue with:
-   - Windows version
-   - PowerShell version (`$PSVersionTable.PSVersion`)
-   - Error message or unexpected behavior
-   - Steps to reproduce
-
-### Submitting Changes
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Make your changes
-4. Test thoroughly on Windows 10 and 11
-5. Commit your changes (`git commit -m 'Add amazing feature'`)
-6. Push to the branch (`git push origin feature/amazing-feature`)
-7. Open a Pull Request
-
-## Frequently Asked Questions
-
-### Can I backup to a network drive?
-
-Yes, but it will be slower than a local USB drive. Use the UNC path:
-
-```powershell
-# Map network drive first
-New-PSDrive -Name "Z" -PSProvider FileSystem -Root "\\NetworkServer\Share"
-
-# Then run backup
-.\backup.ps1 -TargetDrive Z
-```
-
-### Does this work on Windows Server?
-
-Yes, the script is compatible with Windows Server 2016 and newer.
-
-### Can I run this on a schedule?
-
-Yes, create a scheduled task:
-
-```powershell
-# Create scheduled task (weekly backup)
-$action = New-ScheduledTaskAction -Execute "PowerShell.exe" -Argument "-ExecutionPolicy Bypass -File C:\path\to\backup.ps1 -TargetDrive D"
-$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 2am
-Register-ScheduledTask -TaskName "WeeklyBackup" -Action $action -Trigger $trigger -RunLevel Highest
-```
-
-### What if I have multiple Windows installations?
-
-Specify the username explicitly:
-
-```powershell
-.\backup.ps1 -TargetDrive D -Username "OtherUser"
-```
-
-### Can I backup to the same drive as Windows?
-
-Not recommended, but technically possible. However, it defeats the purpose of having a backup before reinstalling Windows. Always use a separate drive.
-
-## Changelog
-
-### v1.0.0 (2024-03-15)
-- Initial release
-- User folder backup
-- Development config backup
-- Application settings backup
-- System configuration export
-- Interactive prompts and safety checks
-- Dry run mode
-- Compression support
-- Auto-generated restoration guide
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Acknowledgments
-
-- Built with PowerShell and Robocopy
-- Inspired by the need for safe Windows reinstalls
-- Community feedback and contributions
-
-## Support
-
-If this script helped you, consider:
-- ⭐ Starring the repository
-- 🐛 Reporting bugs
-- 💡 Suggesting features
-- 📖 Improving documentation
-
-## Disclaimer
-
-This script is provided as-is, without warranty. Always verify backups before proceeding with system changes. The author is not responsible for data loss. Test thoroughly and maintain multiple backups of critical data.
-
----
-
-**Made with ❤️ for the Windows community**
+The isolated reversion workflow runs the four outside-review regressions on intact code and with one guard removed per disposable copy. Each job requires both the expected failing exit and its specific unsafe result. The original scripts in the checkout are unchanged.
