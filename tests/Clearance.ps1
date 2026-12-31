@@ -73,8 +73,9 @@ function Test-UnownedPartial {
     $other = "$target/Documents/.reinstall-$key.partial"
     [IO.File]::WriteAllText($other,'invented')
     $log = & "$repo/restore.ps1" -BackupPath $snapshot.Path -ProfilePath $target -Yes 6>&1
+    $restoreExit = $LASTEXITCODE
     $ok = [IO.File]::Exists($other) -and [IO.File]::ReadAllText($other) -ceq 'invented' -and "$log" -match 'unowned|unrecognized|preserv'
-    Write-Host "TEST unowned-partial passed=$ok"
+    Write-Host "TEST unowned-partial passed=$ok present=$([IO.File]::Exists($other)) restoreExit=$restoreExit"
     if (!$ok) { $failedTests.Add('unowned-partial') }
 }
 
